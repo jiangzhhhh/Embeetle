@@ -1,4 +1,5 @@
 option(BUILD_SHARED_LIBS "Build shared libraries instead of static libraries" ON)
+option(EMBEETLE_BUILD_SDK "Build the Embeetle C ABI shared library" OFF)
 
 option(ENABLE_COMPILETIME_FORMAT_CHECK "Enable compiletime format string checks" ON)
 option(ENABLE_UNDEFINED_SANITIZER "Enable undefined behavior sanitizer testing in gcc/clang" OFF)

@@ -116,6 +116,10 @@ add_lagom_library_install_rules(JSClangPlugin)
 add_subdirectory(AK)
 add_subdirectory(Libraries)
 
+if (EMBEETLE_BUILD_SDK)
+    add_subdirectory(Libraries/LibEmbeetle)
+endif()
+
 if (ENABLE_FUZZERS)
     add_subdirectory(Meta/Fuzzers)
 endif()

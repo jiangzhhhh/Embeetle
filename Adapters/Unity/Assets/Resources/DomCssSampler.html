@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>DOM/CSS 冒烟样例</title>
+  <style>
+    body { margin: 16px; font: 14px/20px system-ui, sans-serif; color: #152c43; background: #edf2f7; }
+    h1 { margin: 0 0 16px; font-size: 24px; line-height: 32px; }
+    h2 { margin: 0 0 8px; font-size: 16px; }
+    p, ul { margin: 0; }
+    .samples { display: grid; grid-template-columns: repeat(3, 220px); gap: 10px; align-items: start; }
+    .sample { padding: 10px; border: 1px solid #d2dfeb; border-radius: 8px; background: white; }
+    .sample li { padding-left: 2px; }
+    .sample ul { padding-left: 16px; }
+    .box { box-sizing: content-box; width: 88px; padding: 8px; border: 2px solid #337391; }
+    .inline { color: #275e98; }
+    .swatch { width: 40px; height: 20px; background: #8ed9ce; }
+    .flex { display: flex; gap: 10px; }
+    .grid { display: grid; grid-template-columns: 48px 72px; grid-auto-rows: 20px; gap: 6px; }
+    .grid > span { background: #c3dbf4; }
+    .stack { position: relative; width: 100px; height: 62px; }
+    .stack > span { position: absolute; width: 55px; height: 40px; }
+    .back { left: 10px; top: 8px; z-index: 1; background: #a7bdd9; }
+    .front { left: 30px; top: 15px; z-index: 2; background: #58a3ce; }
+    .clip { width: 75px; height: 30px; overflow: hidden; border-radius: 7px; }
+    .clip > span { display: block; width: 170px; height: 30px; background: #fdc58e; }
+    .transform-area { height: 30px; }
+    .transformed { width: 60px; height: 20px; transform: translate(18px, 4px); background: #a6a8e9; }
+    .paragraph { width: 100px; font: 700 14px/20px system-ui, sans-serif; color: #2858ab; }
+    .paint { width: 135px; height: 32px; opacity: .65; border-radius: 9px; background: linear-gradient(90deg, #3877ab, #5bcab1); }
+    .badge { color: #237664; }
+    .badge.alert { color: #ad492b; }
+    .hidden { display: none; }
+    .icon { display: block; width: 20px; height: 16px; object-fit: contain; }
+    .animation-stage { display: flex; gap: 8px; --cycle: 2400ms; }
+    .animation-track { position: relative; width: 116px; height: 30px; border-radius: 15px; background: #dfefed; }
+    .animation-lane { position: relative; width: 48px; height: 30px; border-radius: 15px; background: #e9e6f6; }
+    .animation-slider {
+      position: absolute; top: 7px; left: 7px; width: 30px; height: 16px;
+      border-radius: 8px; background: #237664; animation: slide var(--cycle) ease-in-out infinite;
+    }
+    .animation-pulse {
+      position: absolute; top: 7px; left: 16px; width: 16px; height: 16px;
+      border-radius: 50px; background: #6848a5; animation: pulse var(--cycle) ease-in-out infinite;
+    }
+    @keyframes slide { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(72px); } }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.6); opacity: .35; }
+    }
+  </style>
+</head>
+<body>
+  <h1 data-node="sampler-title" data-text>DOM / CSS 冒烟样例</h1>
+  <main class="samples" data-node="sampler-root">
+    <section class="sample" data-node="dom-sample">
+      <h2 data-node="dom-title" data-text>DOM 与资源</h2>
+      <ul data-node="list">
+        <li data-node="list-entry" data-text><strong>地图</strong></li>
+      </ul>
+      <button type="button" data-node="button" data-text>打开</button>
+      <img class="icon" data-node="image" alt="测试像素" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPw3rz4PwAFjwKho96X2AAAAABJRU5ErkJggg==">
+    </section>
+    <section class="sample" data-node="box-sample">
+      <h2 data-node="box-title" data-text>盒模型与行内元素</h2>
+      <div class="box" data-node="box">
+        <span class="inline" data-node="inline-a" data-text>左</span><span data-node="inline-b" data-text>右</span>
+      </div>
+    </section>
+    <section class="sample" data-node="flex-sample">
+      <h2 data-node="flex-title" data-text>Flex</h2>
+      <div class="flex" data-node="flex">
+        <span class="swatch" data-node="flex-a"></span><span class="swatch" data-node="flex-b"></span>
+      </div>
+    </section>
+    <section class="sample" data-node="grid-sample">
+      <h2 data-node="grid-title" data-text>Grid</h2>
+      <div class="grid" data-node="grid">
+        <span data-node="grid-a"></span><span data-node="grid-b"></span><span data-node="grid-c"></span>
+      </div>
+    </section>
+    <section class="sample" data-node="stack-sample">
+      <h2 data-node="stack-title" data-text>定位与叠放</h2>
+      <div class="stack" data-node="stack">
+        <span class="back" data-node="back"></span><span class="front" data-node="front"></span>
+      </div>
+    </section>
+    <section class="sample" data-node="clip-sample">
+      <h2 data-node="clip-title" data-text>溢出裁剪</h2>
+      <div class="clip" data-node="clip">
+        <span data-node="clip-content"></span>
+      </div>
+    </section>
+    <section class="sample" data-node="transform-sample">
+      <h2 data-node="transform-title" data-text>二维变换</h2>
+      <div class="transform-area" data-node="transform-area">
+        <div class="transformed" data-node="transformed"></div>
+      </div>
+    </section>
+    <section class="sample" data-node="text-sample">
+      <h2 data-node="text-title" data-text>文字换行</h2>
+      <p class="paragraph" data-node="paragraph" data-text>固定宽度的文本需要分成多行显示。</p>
+    </section>
+    <section class="sample" data-node="paint-sample">
+      <h2 data-node="paint-title" data-text>渐变与透明度</h2>
+      <div class="paint" data-node="paint"></div>
+    </section>
+    <section class="sample" data-node="delta-sample">
+      <h2 data-node="delta-title" data-text>DOM 增量</h2>
+      <ul data-node="updates">
+        <li data-node="removed" data-text>旧成员</li>
+        <li class="badge" data-node="updated" data-text>整装</li>
+      </ul>
+      <p class="hidden" data-node="visibility" data-text>增援已到达</p>
+    </section>
+    <section class="sample" data-node="animation-sample">
+      <h2 data-node="animation-title" data-text>CSS 动画</h2>
+      <div class="animation-stage" data-node="animation-stage">
+        <div class="animation-track" data-node="animation-track">
+          <span class="animation-slider" data-node="animation-slider"></span>
+        </div>
+        <div class="animation-lane" data-node="animation-lane">
+          <span class="animation-pulse" data-node="animation-pulse"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <i data-node="js-trace" data-text>trace</i>
+  <script>var logNode = document.body.lastElementChild.previousElementSibling; logNode.textContent += " boot";</script>
+  <script>window.onerror = function(msg) { logNode.textContent += " error=" + msg; };</script>
+  <script>setTimeout(function() { logNode.textContent += " timer"; }, 500);</script>
+  <script>requestAnimationFrame(function() { logNode.textContent += " raf"; });</script>
+  <script>
+    function changeSamplerDom() {
+      document.querySelector('[data-node="removed"]').remove();
+      const updated = document.querySelector('[data-node="updated"]');
+      updated.textContent = "已出发";
+      updated.classList.add("alert");
+
+      const added = document.createElement("li");
+      added.dataset.node = "added";
+      added.setAttribute("data-text", "");
+      added.textContent = "新成员";
+      updated.parentElement.append(added);
+      document.querySelector('[data-node="visibility"]').classList.remove("hidden");
+    }
+
+    document.body.setAttribute("data-node", "trace-entry");
+    let trace = "trace";
+    function flag(value) {
+      trace += `|${value}`;
+      document.body.setAttribute("data-node", trace);
+    }
+    try { flag(document.querySelector('[data-node="updates"]') ? 'found' : 'missing'); } catch (error) { flag(`query-${error}`); }
+    try {
+      setTimeout(() => {
+        flag('timer');
+        try { changeSamplerDom(); flag('DOM'); } catch (error) { flag(`DOM-${error}`); }
+      }, 500);
+      flag('timer-registered');
+    } catch (error) { flag(`timer-${error}`); }
+    window.addEventListener("load", () => flag('load'));
+    requestAnimationFrame(() => flag('raf'));
+  </script>
+</body>
+</html>
