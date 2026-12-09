@@ -4,6 +4,8 @@
 
 ABI 6 通过 `Embeetle_InitializeWithFont` 注册宿主的字形和行度量回调。回调可在 Web 和布局线程上执行。Unity 实现在主线程读取 `Font` 的度量，uGUI 使用相同的字体绘制。SDK 禁用网页字体文件的加载和 TTF、WOFF、WOFF2 文件解析。
 
+Web Storage 由 SDK 运行时在进程内持有。`localStorage` 在该运行时内按源共享，`sessionStorage` 随 SDK 创建的页面生命周期管理。媒体源无法播放时会向页面报告错误，标准 `<video poster>` 仍可作为图片绘制。
+
 要换库，先在 Web 执行线程关闭所有页面，再调用 `Embeetle_Shutdown`。返回 `1` 后，宿主结束并等待 Web 线程，再卸载动态库。
 
 使用已构建的 SDK 和运行 Embeetle 的 .NET 回归不需要安装 Python。从源码构建 SDK 时，Ladybird 上游的 CSS、IPC 和 Web 绑定生成器仍需要 Python 3。
@@ -26,4 +28,4 @@ cmake -P Libraries/LibEmbeetle/BuildMacOS.cmake
 
 入口 `libEmbeetle.dylib` 和依赖位于 `Build/embeetle-macos/sdk`。用 `cmake -DVCPKG_ROOT=/path/to/vcpkg -P Libraries/LibEmbeetle/BuildMacOS.cmake` 可指定 vcpkg。脚本沿用 Release 预设的本机架构，重写包内依赖路径并重新签名。这个目录可以整体交给 Unity 的 DLL Loader。
 
-C ABI 由 [Embeetle.h](Embeetle.h) 定义。Unity 通过独立加载器进程读取 ABI 版本并调用 LibWeb。 [Unity 绑定](../../Adapters/Unity/Assets/Embeetle/EmbeetleNative.cs)
+C ABI 由 [Embeetle.h](Embeetle.h) 定义。Unity Editor 在当前进程加载 SDK 并检查 ABI，Editor 和 Player 都通过各自进程内的 Web 线程调用 SDK。[Unity 绑定](../../Adapters/Unity/Assets/Embeetle/EmbeetleNative.cs)

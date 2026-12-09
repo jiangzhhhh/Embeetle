@@ -1,6 +1,7 @@
 #include "Embeetle.h"
 #include "EmbeddedNetwork.h"
 #include "HostFont.h"
+#include "InProcessStorage.h"
 #include <AK/Base64.h>
 #include <AK/ByteBuffer.h>
 #include <AK/CharacterTypes.h>
@@ -21,6 +22,7 @@
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibGfx/Palette.h>
 #include <LibGfx/SystemTheme.h>
+#include <LibMediaClient/RemotePlaybackManager.h>
 #include <LibURL/Parser.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/CSS/CSSStyleProperties.h>
@@ -61,15 +63,15 @@ class EmbeddedPageClient final : public Web::PageClient {
     GC_DECLARE_ALLOCATOR(EmbeddedPageClient);
 
 public:
-    EmbeddedPageClient(u32 page_id, u64 namespace_id, u32 width, u32 height, NonnullRefPtr<Gfx::PaletteImpl> palette)
-        : m_page_id(page_id)
+    EmbeddedPageClient(u64 namespace_id, u32 width, u32 height, NonnullRefPtr<Gfx::PaletteImpl> palette)
+        : m_page_id(namespace_id)
         , m_cross_process_ids { .namespace_id = namespace_id }
         , m_screen_rect { 0, 0, static_cast<int>(width), static_cast<int>(height) }
         , m_palette(move(palette))
     {
     }
 
-    virtual Web::PageId id() const override { return Web::PageId { m_page_id }; }
+    virtual Web::PageId id() const override { return m_page_id; }
     virtual Web::HTML::CrossProcessId allocate_cross_process_id() override { return m_cross_process_ids.allocate(); }
     virtual Web::Page& page() override { return *m_page; }
     virtual Web::Page const& page() const override { return *m_page; }
@@ -88,6 +90,10 @@ public:
     virtual void request_frame() override { }
     virtual void request_file(Web::FileRequest) override { }
     virtual bool is_headless() const override { return true; }
+    virtual NonnullOwnPtr<MediaClient::RemotePlaybackManager> create_media_playback_manager(Media::PlaybackMode) override
+    {
+        return MediaClient::RemotePlaybackManager::create_without_media_server();
+    }
     virtual void request_navigation_start(Web::HTML::LocalNavigable& navigable, Web::NavigationTarget target,
         URL::URL const& url, Utf16String navigation_id, Optional<Web::HTML::NavigationStartRequest> request) override
     {
@@ -134,7 +140,7 @@ private:
         visitor.visit(m_navigation_fetch);
     }
 
-    u32 m_page_id;
+    Web::PageId m_page_id;
     Web::HTML::CrossProcessIdAllocator m_cross_process_ids;
     Web::DevicePixelRect m_screen_rect;
     NonnullRefPtr<Gfx::PaletteImpl> m_palette;
@@ -239,28 +245,18 @@ StringView inline_image_payload(StringView src)
     return {};
 }
 
-StringView inline_background_payload(StringView value)
-{
-    if (value.starts_with("url(\""sv) && value.ends_with("\")"sv))
-        return inline_image_payload(value.substring_view(5, value.length() - 7));
-    if (value.starts_with("url("sv) && value.ends_with(')'))
-        return inline_image_payload(value.substring_view(4, value.length() - 5));
-    return {};
-}
-
 using ImagePayloads = HashMap<u64, String>;
 
-StringView decoded_image_payload(Web::DOM::Element& element, ImagePayloads const& previous, ImagePayloads& current)
+StringView decoded_image_payload(Gfx::DecodedImageFrame const& frame, ImagePayloads const& previous, ImagePayloads& current)
 {
-    auto frame = Web::Painting::host_image_frame(element);
-    if (!frame.has_value() || frame->size_in_bytes() > 16 * 1024 * 1024)
+    if (frame.size_in_bytes() > 16 * 1024 * 1024)
         return {};
 
     // 帧 ID 代表解码后的像素。静态图片滚动及重复绘制时复用已编码的内容。
-    return current.ensure(frame->id(), [&]() -> String {
-        if (auto const* payload = previous.get(frame->id()).ptr(); payload)
+    return current.ensure(frame.id(), [&]() -> String {
+        if (auto const* payload = previous.get(frame.id()).ptr(); payload)
             return *payload;
-        auto png = Gfx::PNGWriter::encode(*frame->bitmap_sharing_pixels(), { .icc_data = {}, .compression = Gfx::PNGCompression::Fast });
+        auto png = Gfx::PNGWriter::encode(*frame.bitmap_sharing_pixels(), { .icc_data = {}, .compression = Gfx::PNGCompression::Fast });
         if (png.is_error())
             return {};
         auto encoded = encode_base64(png.value().bytes());
@@ -271,7 +267,7 @@ StringView decoded_image_payload(Web::DOM::Element& element, ImagePayloads const
 }
 
 Optional<ByteBuffer> pack_widget(StringView id, StringView tag, StringView parent, StringView text, u32 sibling_index,
-    Web::CSS::CSSStyleProperties const& style, StringView image, Gfx::DoubleRect const& box, bool remote_text, bool bitmap_background = false)
+    Web::CSS::CSSStyleProperties const& style, StringView image, Gfx::DoubleRect const& box)
 {
     ByteBuffer node;
     for (auto field : { id, tag, parent, text }) {
@@ -282,17 +278,6 @@ Optional<ByteBuffer> pack_widget(StringView id, StringView tag, StringView paren
              "background-image"_utf16_fly_string, "overflow"_utf16_fly_string, "border-top-left-radius"_utf16_fly_string,
              "font-size"_utf16_fly_string, "font-weight"_utf16_fly_string, "z-index"_utf16_fly_string,
              "object-fit"_utf16_fly_string, "font-style"_utf16_fly_string }) {
-        if (remote_text && (property == "background-color"_utf16_fly_string || property == "background-image"_utf16_fly_string
-                               || property == "overflow"_utf16_fly_string || property == "border-top-left-radius"_utf16_fly_string)) {
-            append_text(node, {});
-            continue;
-        }
-        if (bitmap_background && property == "object-fit"_utf16_fly_string) {
-            auto const size = style.get_property_value("background-size"_utf16_fly_string);
-            auto fit = size == "cover"_utf16 ? "cover"sv : "contain"sv;
-            append_text(node, fit);
-            continue;
-        }
         auto value = style.get_property_value(property).to_well_formed_utf8();
         // 位图通过后面的图片字段传递，绘制渐变保留在 CSS 字段。
         if (property == "background-image"_utf16_fly_string && !value.bytes_as_string_view().starts_with("linear-gradient"sv))
@@ -308,24 +293,29 @@ Optional<ByteBuffer> pack_widget(StringView id, StringView tag, StringView paren
 }
 
 Optional<ByteBuffer> pack_paint_widget(StringView id, StringView tag, StringView parent, StringView text, u32 rank,
-    Gfx::FloatRect const& bounds, Gfx::Color color, float radius, Gfx::Font const* font)
+    Gfx::FloatRect const& bounds, Gfx::Color color, float radius, Gfx::Font const* font,
+    StringView image = {}, StringView image_uv = {}, Optional<Gfx::Color> gradient_end = {}, float gradient_angle = 0)
 {
     bool const is_clip = tag == "paint-clip"sv;
     auto const css_color = color.serialize_a_srgb_value();
     auto const css_radius = MUST(String::formatted("{}", radius));
     auto const font_size = font ? MUST(String::formatted("{}", font->pixel_size())) : String {};
     auto const font_weight = font ? MUST(String::formatted("{}", font->weight())) : String {};
+    auto const gradient = gradient_end.has_value()
+        ? MUST(String::formatted("linear-gradient({}deg, {}, {})", gradient_angle, css_color, gradient_end->serialize_a_srgb_value()))
+        : String {};
     ByteBuffer node;
     for (auto field : { id, tag, parent, text, "block"sv,
              font ? css_color.bytes_as_string_view() : ""sv,
-             !font && !is_clip ? css_color.bytes_as_string_view() : ""sv,
-             ""sv, is_clip ? "hidden"sv : ""sv, css_radius.bytes_as_string_view(),
-             font_size.bytes_as_string_view(), font_weight.bytes_as_string_view(), ""sv, ""sv,
+             !font && !is_clip && image.is_empty() ? css_color.bytes_as_string_view() : ""sv,
+             gradient.bytes_as_string_view(), is_clip ? "hidden"sv : ""sv, css_radius.bytes_as_string_view(),
+             font_size.bytes_as_string_view(), font_weight.bytes_as_string_view(), ""sv, image_uv,
              font && font->slope() ? "italic"sv : "normal"sv }) {
         if (!append_text(node, field))
             return {};
     }
-    if (!append_widget_geometry(node, {}, rank, bounds.to_type<double>(), 1))
+    auto opacity = image.is_empty() ? 1.0f : color.alpha() / 255.0f;
+    if (!append_widget_geometry(node, image, rank, bounds.to_type<double>(), opacity))
         return {};
     return node;
 }
@@ -336,81 +326,7 @@ Optional<ByteBuffer> pack_node(Web::DOM::Element& element, Web::HTML::Window& wi
     auto const text = element.has_attribute("data-text"_utf16_fly_string) ? element.descendant_text_content().to_well_formed_utf8() : String {};
     auto const style = window.get_computed_style(element, {});
     auto const src = attribute(element, "src"_utf16_fly_string);
-    return pack_widget(id, tag, parent, text, sibling_index, *style, inline_image_payload(src), css_rect(element.get_bounding_client_rect()), false);
-}
-
-String collapse_preview_whitespace(StringView text)
-{
-    StringBuilder builder;
-    bool space_pending = false;
-    for (auto byte : text) {
-        if (is_ascii_space(byte)) {
-            space_pending = !builder.is_empty();
-            continue;
-        }
-        if (exchange(space_pending, false))
-            builder.append(' ');
-        builder.append(byte);
-    }
-    return MUST(builder.to_string());
-}
-
-Optional<ByteBuffer> pack_visible_node(Web::DOM::Node& node, Web::HTML::Window& window, Gfx::DoubleRect const& viewport,
-    String const& id, u32 sibling_index, ImagePayloads const& previous_images, ImagePayloads& current_images)
-{
-    if (node.is_text()) {
-        auto& text_node = static_cast<Web::DOM::Text&>(node);
-        auto parent = node.parent_element();
-        if (!parent)
-            return {};
-        auto const source = text_node.data().to_well_formed_utf8();
-        auto const text = source.bytes_as_string_view().trim_whitespace();
-        if (text.is_empty())
-            return {};
-        auto rects = Web::DOM::Range::create(node, 0, node, text_node.data().length_in_code_units())->client_rects();
-        if (rects.is_empty())
-            return {};
-        auto bounds = rects.first();
-        bool single_line = true;
-        for (auto const& rect : rects) {
-            bounds.unite(rect);
-            if (AK::abs(rect.y() - rects.first().y()) > 1)
-                single_line = false;
-        }
-        if (bounds.is_empty() || !bounds.intersects(viewport))
-            return {};
-        auto const style = window.get_computed_style(*parent, {});
-        if (style->get_property_value("visibility"_utf16_fly_string) != "visible"_utf16)
-            return {};
-        auto white_space = style->get_property_value("white-space"_utf16_fly_string);
-        auto display_text = white_space == "normal"_utf16 || white_space == "nowrap"_utf16
-            ? collapse_preview_whitespace(text)
-            : MUST(String::from_utf8(text));
-        return pack_widget(id, single_line ? "text-line"sv : "text"sv, {}, display_text, sibling_index, *style, {}, bounds, true);
-    }
-    if (!node.is_element())
-        return {};
-    auto& element = static_cast<Web::DOM::Element&>(node);
-    auto bounds = css_rect(element.get_bounding_client_rect());
-    if (bounds.is_empty() || !bounds.intersects(viewport))
-        return {};
-    auto const style = window.get_computed_style(element, {});
-    if (style->get_property_value("visibility"_utf16_fly_string) != "visible"_utf16)
-        return {};
-    auto const src = attribute(element, "src"_utf16_fly_string);
-    auto image = inline_image_payload(src);
-    if (image.is_empty())
-        image = decoded_image_payload(element, previous_images, current_images);
-    auto const color = style->get_property_value("background-color"_utf16_fly_string);
-    auto const background_image = style->get_property_value("background-image"_utf16_fly_string).to_well_formed_utf8();
-    auto const background = inline_background_payload(background_image.bytes_as_string_view());
-    bool bitmap_background = image.is_empty() && !background.is_empty();
-    if (bitmap_background)
-        image = background;
-    if (image.is_empty() && color == "rgba(0, 0, 0, 0)"_utf16 && !background_image.bytes_as_string_view().starts_with("linear-gradient"sv))
-        return {};
-    auto const tag = element.local_name().to_utf16_string().to_well_formed_utf8();
-    return pack_widget(id, tag, {}, {}, sibling_index, *style, image, bounds, false, bitmap_background);
+    return pack_widget(id, tag, parent, text, sibling_index, *style, inline_image_payload(src), css_rect(element.get_bounding_client_rect()));
 }
 
 }
@@ -433,7 +349,6 @@ struct Embeetle_Page {
     u64 version { 0 };
     bool needs_full_snapshot { true };
     bool remote_preview { false };
-    bool host_paint_supported { true };
     PackedNodes previous_nodes;
     ImagePayloads previous_images;
 
@@ -467,10 +382,10 @@ bool Embeetle_Page::publish()
         }
         current_nodes.set(move(id), move(data));
     };
-    if (remote_preview && host_paint_supported) {
+    if (remote_preview) {
         HashMap<u64, u32> per_owner;
         bool valid = true;
-        host_paint_supported = Web::Painting::visit_host_paint_primitives(*document, [&](Web::Painting::HostPaintPrimitive const& primitive) {
+        auto recorded = Web::Painting::visit_host_paint_primitives(*document, [&](Web::Painting::HostPaintPrimitive const& primitive) {
             auto ordinal = per_owner.ensure(primitive.owner_id)++;
             auto rank = position++;
             auto visible = primitive.bounds;
@@ -478,6 +393,20 @@ bool Embeetle_Page::publish()
                 visible.intersect(*primitive.clip);
             if (visible.is_empty() || !visible.to_type<double>().intersects(viewport))
                 return;
+            StringView image;
+            String uv;
+            if (primitive.image) {
+                image = decoded_image_payload(*primitive.image, previous_images, current_images);
+                if (image.is_empty())
+                    return;
+                if (primitive.image_source.has_value()) {
+                    auto const& source = *primitive.image_source;
+                    auto width = static_cast<float>(primitive.image->width());
+                    auto height = static_cast<float>(primitive.image->height());
+                    uv = MUST(String::formatted("uv:{},{},{},{}", source.x() / width,
+                        1.0f - source.bottom() / height, source.width() / width, source.height() / height));
+                }
+            }
             auto id = MUST(String::formatted("paint-{}-{}", primitive.owner_id, ordinal));
             String parent;
             if (primitive.clip.has_value()) {
@@ -489,34 +418,21 @@ bool Embeetle_Page::publish()
                 }
                 stage_widget(parent, mask.release_value());
             }
-            auto widget = pack_paint_widget(id, primitive.font ? "text-line"sv : "paint-rect"sv, parent, primitive.text,
-                rank, primitive.bounds, primitive.color, primitive.radius, primitive.font);
+            auto tag = primitive.font ? "text-line"sv : primitive.image ? "img"sv : "paint-rect"sv;
+            auto widget = pack_paint_widget(id, tag, parent, primitive.text, rank, primitive.bounds,
+                primitive.color, primitive.radius, primitive.font, image, uv, primitive.gradient_end, primitive.gradient_angle);
             if (!widget.has_value()) {
                 valid = false;
                 return;
             }
             stage_widget(move(id), widget.release_value());
         });
-        if (!valid) {
-            // 整帧回到兼容路径，避免混用不同来源的绘制顺序。
-            host_paint_supported = false;
-            current_nodes.clear();
-            upserts.clear();
-            upsert_count = 0;
-        }
-        position = 0;
+        if (!valid)
+            return false;
+        if (!recorded)
+            return true;
     }
-    for (GC::Ptr<Web::DOM::Node> node = remote_preview && host_paint_supported ? nullptr : document->first_child(); node; node = node->next_in_pre_order()) {
-        if (remote_preview) {
-            ++position;
-            if (!node->is_text() && !node->is_element())
-                continue;
-            auto id = MUST(String::formatted("web-{}", node->unique_id().value()));
-            auto widget = pack_visible_node(*node, *document->window(), viewport, id, position, previous_images, current_images);
-            if (widget.has_value())
-                stage_widget(move(id), widget.release_value());
-            continue;
-        }
+    for (GC::Ptr<Web::DOM::Node> node = remote_preview ? nullptr : document->first_child(); node; node = node->next_in_pre_order()) {
         if (!node->is_element())
             continue;
         auto& element = static_cast<Web::DOM::Element&>(*node);
@@ -573,6 +489,7 @@ struct Runtime {
     std::thread::id owner { std::this_thread::get_id() };
     HashMap<Embeetle_Page*, NonnullOwnPtr<Embeetle_Page>> pages {};
     Vector<GC::Root<EmbeddedPageClient>> closing_pages {};
+    Embeetle::InProcessStorage storage {};
     u64 next_namespace_id { 1 };
     bool busy { false };
 };
@@ -590,21 +507,28 @@ void discard_page(Embeetle_Page& page)
     page.client->discard();
     if (!page.client->finished_discarding())
         runtime->closing_pages.append(GC::Root { *page.client });
+    else
+        runtime->storage.discard_session(page.client->id());
 }
 
 void forget_finished_pages()
 {
-    runtime->closing_pages.remove_all_matching([](auto const& page) { return page->finished_discarding(); });
+    runtime->closing_pages.remove_all_matching([](auto const& page) {
+        if (!page->finished_discarding())
+            return false;
+        runtime->storage.discard_session(page->id());
+        return true;
+    });
 }
 
-GC::Ptr<EmbeddedPageClient> create_page_client(u32 id, u32 width, u32 height)
+GC::Ptr<EmbeddedPageClient> create_page_client(u32 width, u32 height)
 {
     if (!can_use_runtime() || !width || !height || width > 32767 || height > 32767)
         return {};
     auto palette_buffer = Core::AnonymousBuffer::create_with_size(sizeof(Gfx::SystemTheme));
     if (palette_buffer.is_error())
         return {};
-    auto client = GC::Heap::the().allocate<EmbeddedPageClient>(id, runtime->next_namespace_id++, width, height, Gfx::PaletteImpl::create_with_anonymous_buffer(palette_buffer.value()));
+    auto client = GC::Heap::the().allocate<EmbeddedPageClient>(runtime->next_namespace_id++, width, height, Gfx::PaletteImpl::create_with_anonymous_buffer(palette_buffer.value()));
     GC::Root client_root { client };
     auto page = Web::Page::create(*client);
     client->attach(page);
@@ -687,6 +611,7 @@ int32_t EMBEETLE_CALL Embeetle_InitializeWithFont(char const* resource_directory
     Web::Platform::ImageCodecPlugin::install(*new EmbeddedImageCodec);
 
     runtime = new Runtime { .event_loop = move(event_loop) };
+    Web::StorageAPI::set_storage_area_mirror_client(&runtime->storage);
     return 1;
 }
 
@@ -697,7 +622,7 @@ Embeetle_Page* EMBEETLE_CALL Embeetle_CreatePage(uint32_t id, uint32_t width, ui
     auto source = Utf16String::from_well_formed_utf8(StringView { html, length });
     if (!source.has_value())
         return nullptr;
-    auto client = create_page_client(id, width, height);
+    auto client = create_page_client(width, height);
     if (!client)
         return nullptr;
     GC::Root client_root { *client };
@@ -724,7 +649,7 @@ Embeetle_Page* EMBEETLE_CALL Embeetle_CreatePageFromResponse(uint32_t id, uint32
     auto mime_type = Web::MimeSniff::MimeType::parse(StringView { content_type, content_type_length });
     if (!parsed_url.has_value() || !parsed_url->scheme().is_one_of("http"sv, "https"sv) || !mime_type.has_value() || mime_type->essence() != "text/html"sv)
         return nullptr;
-    auto client = create_page_client(id, width, height);
+    auto client = create_page_client(width, height);
     if (!client)
         return nullptr;
     GC::Root client_root { *client };
@@ -744,7 +669,7 @@ Embeetle_Page* EMBEETLE_CALL Embeetle_CreatePageFromUrl(uint32_t id, uint32_t wi
     auto parsed_url = URL::Parser::basic_parse(StringView { url, url_length });
     if (!parsed_url.has_value() || !parsed_url->scheme().is_one_of("http"sv, "https"sv))
         return nullptr;
-    auto client = create_page_client(id, width, height);
+    auto client = create_page_client(width, height);
     if (!client)
         return nullptr;
     auto* page = register_page(*client, callback, context, id);
@@ -928,6 +853,7 @@ int32_t EMBEETLE_CALL Embeetle_Shutdown(void)
     }
 
     Web::Bindings::shut_down_embedded_agent();
+    Web::StorageAPI::set_storage_area_mirror_client(nullptr);
     Core::ResourceImplementation::install({});
     delete exchange(runtime, nullptr);
     runtime_was_shut_down = true;

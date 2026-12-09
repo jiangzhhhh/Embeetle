@@ -1,10 +1,9 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -24,7 +23,7 @@ namespace Embeetle.Unity
         [SerializeField] private bool openOnStart = true;
         [SerializeField, FormerlySerializedAs("showSamplerControls")] private bool showSamplerStatus;
 
-        private sealed class Node
+        private struct Node
         {
             public string Id { get; set; }
             public string Tag { get; set; }
@@ -52,16 +51,91 @@ namespace Embeetle.Unity
 
         private sealed class Widget
         {
+            public readonly LinkedListNode<Widget> Parking;
             public Node Node;
             public RectTransform Rect;
             public SamplerShape Background;
             public RawImage Image;
             public Text Text;
+
+            public Widget(RectTransform rect)
+            {
+                Rect = rect;
+                Parking = new LinkedListNode<Widget>(this);
+            }
         }
 
-        private static readonly Regex rgb = new Regex(@"rgba?\(([^)]*)\)");
+        private static int CompareWidgets(Widget first, Widget second)
+        {
+            int order = Number(first.Node.ZIndex).CompareTo(Number(second.Node.ZIndex));
+            return order != 0 ? order : first.Node.SiblingIndex.CompareTo(second.Node.SiblingIndex);
+        }
+
+        private readonly struct WireText
+        {
+            public readonly byte[] Bytes;
+            public readonly string Value;
+            public readonly int Previous;
+
+            public WireText(byte[] bytes, string value, int previous)
+            {
+                Bytes = bytes;
+                Value = value;
+                Previous = previous;
+            }
+        }
+
+        private ref struct BatchReader
+        {
+            private ReadOnlySpan<byte> remaining;
+            private readonly EmbeetleWindow window;
+
+            public BatchReader(EmbeetleWindow window, EmbeetlePageSession.Batch batch)
+            {
+                this.window = window;
+                remaining = batch.Data.AsSpan(0, batch.Length);
+            }
+
+            public bool AtEnd => remaining.IsEmpty;
+
+            public ReadOnlySpan<byte> ReadBytes(int length)
+            {
+                if ((uint)length > (uint)remaining.Length)
+                    throw new EndOfStreamException("Ladybird 增量字段不完整。");
+                ReadOnlySpan<byte> result = remaining.Slice(0, length);
+                remaining = remaining.Slice(length);
+                return result;
+            }
+
+            public int ReadInt() => BinaryPrimitives.ReadInt32LittleEndian(ReadBytes(4));
+            public float ReadFloat() => BitConverter.Int32BitsToSingle(ReadInt());
+            public string ReadText() => ReadString(BinaryPrimitives.ReadUInt16LittleEndian(ReadBytes(2)));
+            public string ReadImage() => ReadString(ReadInt());
+            private string ReadString(int length) => window.InternText(ReadBytes(length));
+
+            public int ReadCount()
+            {
+                int count = ReadInt();
+                if ((uint)count > (uint)remaining.Length / 2)
+                    throw new InvalidDataException("Ladybird 增量的节点计数超出数据长度。");
+                return count;
+            }
+        }
+
+        private const int MaxParkedWidgets = 512;
+        private const int MaxCachedWireBytes = 48 * 1024 * 1024;
+        // Unity Mono 会在排序时为 IComparer 创建委托。复用已有的 Comparison。
+        private static readonly Comparison<Widget> widgetComparer = CompareWidgets;
         private readonly Dictionary<string, Widget> widgets = new Dictionary<string, Widget>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Widget> parkedWidgets = new Dictionary<string, Widget>(StringComparer.Ordinal);
+        private readonly LinkedList<Widget> parkedOrder = new LinkedList<Widget>();
         private readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+        private readonly Dictionary<ulong, int> wireTextHeads = new Dictionary<ulong, int>();
+        private readonly List<WireText> wireTexts = new List<WireText>();
+        private readonly List<Node> upserts = new List<Node>();
+        private readonly List<string> removals = new List<string>();
+        private readonly List<Widget> sortedWidgets = new List<Widget>();
+        private int cachedWireBytes;
         private RectTransform viewport;
         private RectTransform previewRoot;
         private Text status;
@@ -134,7 +208,16 @@ namespace Embeetle.Unity
                 if (session.CallbackError is Exception callbackError)
                     throw new InvalidOperationException("Embeetle 无法复制回调数据。", callbackError);
                 while (session.TryTake(out EmbeetlePageSession.Batch batch))
-                    ApplyBatch(batch);
+                {
+                    try
+                    {
+                        ApplyBatch(batch);
+                    }
+                    finally
+                    {
+                        batch.Release();
+                    }
+                }
                 if (session.IsInteractive && (session.IsRemote || NavigationRequested != null) &&
                     session.TakeNavigation() is string address && TryParseWebAddress(address, out Uri destination))
                 {
@@ -251,6 +334,14 @@ namespace Embeetle.Unity
                 Destroy(child.gameObject);
             }
             widgets.Clear();
+            parkedWidgets.Clear();
+            parkedOrder.Clear();
+            wireTextHeads.Clear();
+            wireTexts.Clear();
+            upserts.Clear();
+            removals.Clear();
+            sortedWidgets.Clear();
+            cachedWireBytes = 0;
             previewRoot = null;
             ReleaseTextures();
         }
@@ -327,57 +418,58 @@ namespace Embeetle.Unity
             }
         }
 
-        private static int ReadCount(BinaryReader reader)
+        private string InternText(ReadOnlySpan<byte> bytes)
         {
-            uint count = reader.ReadUInt32();
-            if (count > (reader.BaseStream.Length - reader.BaseStream.Position) / 2)
-                throw new InvalidDataException("Ladybird 增量的节点计数超出数据长度。");
-            return (int)count;
+            if (bytes.IsEmpty)
+                return string.Empty;
+            ulong hash = 14695981039346656037UL;
+            foreach (byte value in bytes)
+                hash = unchecked((hash ^ value) * 1099511628211UL);
+            wireTextHeads.TryGetValue(hash, out int head);
+            for (int index = head; index != 0;)
+            {
+                WireText current = wireTexts[index - 1];
+                if (bytes.SequenceEqual(current.Bytes))
+                    return current.Value;
+                index = current.Previous;
+            }
+
+            string decoded = Encoding.UTF8.GetString(bytes);
+            if (bytes.Length <= MaxCachedWireBytes - cachedWireBytes)
+            {
+                wireTexts.Add(new WireText(bytes.ToArray(), decoded, head));
+                wireTextHeads[hash] = wireTexts.Count;
+                cachedWireBytes += bytes.Length;
+            }
+            return decoded;
         }
 
-        private static string ReadText(BinaryReader reader)
-        {
-            int length = reader.ReadUInt16();
-            byte[] bytes = reader.ReadBytes(length);
-            if (bytes.Length != length)
-                throw new EndOfStreamException("Ladybird 增量的文本字段不完整。");
-            return Encoding.UTF8.GetString(bytes);
-        }
-
-        private static string ReadImage(BinaryReader reader)
-        {
-            int length = reader.ReadInt32();
-            if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
-                throw new InvalidDataException("Ladybird 增量的图片长度超出数据范围。");
-            return Encoding.ASCII.GetString(reader.ReadBytes(length));
-        }
-
-        private static Node ReadNode(BinaryReader reader)
+        private static Node ReadNode(ref BatchReader reader)
         {
             var node = new Node
             {
-                Id = ReadText(reader),
-                Tag = ReadText(reader),
-                ParentId = ReadText(reader),
-                Text = ReadText(reader),
-                Display = ReadText(reader),
-                Foreground = ReadText(reader),
-                Background = ReadText(reader),
-                BackgroundImage = ReadText(reader),
-                Overflow = ReadText(reader),
-                BorderRadius = ReadText(reader),
-                FontSize = ReadText(reader),
-                FontWeight = ReadText(reader),
-                ZIndex = ReadText(reader),
-                ImageFit = ReadText(reader),
-                FontStyle = ReadText(reader),
-                ImageData = ReadImage(reader),
-                SiblingIndex = reader.ReadInt32(),
-                X = reader.ReadSingle(),
-                Y = reader.ReadSingle(),
-                Width = reader.ReadSingle(),
-                Height = reader.ReadSingle(),
-                Opacity = reader.ReadSingle()
+                Id = reader.ReadText(),
+                Tag = reader.ReadText(),
+                ParentId = reader.ReadText(),
+                Text = reader.ReadText(),
+                Display = reader.ReadText(),
+                Foreground = reader.ReadText(),
+                Background = reader.ReadText(),
+                BackgroundImage = reader.ReadText(),
+                Overflow = reader.ReadText(),
+                BorderRadius = reader.ReadText(),
+                FontSize = reader.ReadText(),
+                FontWeight = reader.ReadText(),
+                ZIndex = reader.ReadText(),
+                ImageFit = reader.ReadText(),
+                FontStyle = reader.ReadText(),
+                ImageData = reader.ReadImage(),
+                SiblingIndex = reader.ReadInt(),
+                X = reader.ReadFloat(),
+                Y = reader.ReadFloat(),
+                Width = reader.ReadFloat(),
+                Height = reader.ReadFloat(),
+                Opacity = reader.ReadFloat()
             };
             if (node.ParentId.Length == 0)
                 node.ParentId = null;
@@ -398,28 +490,51 @@ namespace Embeetle.Unity
             if (batch.Base == 0)
                 ClearWidgets();
 
-            using var reader = new BinaryReader(new MemoryStream(batch.Data, writable: false));
-            var upserts = new Node[ReadCount(reader)];
-            for (int index = 0; index < upserts.Length; ++index)
-                upserts[index] = ReadNode(reader);
-            int removedCount = ReadCount(reader);
+            var reader = new BatchReader(this, batch);
+            upserts.Clear();
+            int upsertCount = reader.ReadCount();
+            for (int index = 0; index < upsertCount; ++index)
+                upserts.Add(ReadNode(ref reader));
+            removals.Clear();
+            int removedCount = reader.ReadCount();
             bool reorder = removedCount != 0;
-
             for (int index = 0; index < removedCount; ++index)
+                removals.Add(reader.ReadText());
+            if (!reader.AtEnd)
+                throw new InvalidDataException("Ladybird 增量包含多余数据。");
+
+            foreach (string id in removals)
             {
-                string id = ReadText(reader);
                 Widget removed = widgets[id];
                 removed.Rect.gameObject.SetActive(false);
-                removed.Rect.SetParent(null, false);
-                Destroy(removed.Rect.gameObject);
                 widgets.Remove(id);
+                if (session.IsInteractive)
+                {
+                    removed.Rect.SetParent(PresentationRoot(), false);
+                    parkedWidgets.Add(id, removed);
+                    parkedOrder.AddLast(removed.Parking);
+                    if (parkedOrder.Count > MaxParkedWidgets)
+                    {
+                        Widget oldest = parkedOrder.First.Value;
+                        parkedOrder.RemoveFirst();
+                        parkedWidgets.Remove(oldest.Node.Id);
+                        DestroyWidget(oldest);
+                    }
+                }
+                else
+                {
+                    DestroyWidget(removed);
+                }
             }
 
             foreach (Node node in upserts)
             {
                 if (!widgets.TryGetValue(node.Id, out Widget widget))
                 {
-                    widget = new Widget { Rect = CreateRect(node.Id, PresentationRoot()) };
+                    if (parkedWidgets.Remove(node.Id, out widget))
+                        parkedOrder.Remove(widget.Parking);
+                    else
+                        widget = new Widget(CreateRect(node.Id, PresentationRoot()));
                     widgets.Add(node.Id, widget);
                     reorder = true;
                 }
@@ -428,22 +543,19 @@ namespace Embeetle.Unity
                     reorder = true;
                 widget.Node = node;
             }
-            if (reader.BaseStream.Position != reader.BaseStream.Length)
-                throw new InvalidDataException("Ladybird 增量包含多余数据。");
-
-            var changedWidgets = reorder
-                ? widgets.Values.OrderBy(entry => Number(entry.Node.ZIndex)).ThenBy(entry => entry.Node.SiblingIndex)
-                : upserts.Select(node => widgets[node.Id]);
-            foreach (Widget widget in changedWidgets)
-                Present(widget, reorder);
-            if (session.IsInteractive && textures.Count != 0)
+            if (reorder)
             {
-                var used = new HashSet<string>(widgets.Values.Select(widget => widget.Node.ImageData), StringComparer.Ordinal);
-                foreach (string image in textures.Keys.Where(image => !used.Contains(image)).ToArray())
-                {
-                    Destroy(textures[image]);
-                    textures.Remove(image);
-                }
+                sortedWidgets.Clear();
+                foreach (Widget widget in widgets.Values)
+                    sortedWidgets.Add(widget);
+                sortedWidgets.Sort(widgetComparer);
+                foreach (Widget widget in sortedWidgets)
+                    Present(widget, true);
+            }
+            else
+            {
+                foreach (Node node in upserts)
+                    Present(widgets[node.Id], false);
             }
 
             PresentedVersion = batch.Version;
@@ -453,11 +565,20 @@ namespace Embeetle.Unity
                 Debug.Log($"Embeetle 首帧 {Url}, page={batch.PageId}, v{PresentedVersion}, widgets={widgets.Count}, callbackOnWorker={LastCallbackOnWorker}", this);
         }
 
+        private void DestroyWidget(Widget widget)
+        {
+            widget.Rect.SetParent(null, false);
+            Destroy(widget.Rect.gameObject);
+        }
+
         private void UpdateStatus()
         {
             if (status != null)
             {
-                status.transform.parent.gameObject.SetActive(session?.IsInteractive != true || PresentedVersion == 0);
+                bool visible = session?.IsInteractive != true || PresentedVersion == 0;
+                status.transform.parent.gameObject.SetActive(visible);
+                if (!visible)
+                    return;
                 status.text = LastError ?? (DocumentPresentationStatus is string documentStatus ? $"{PageTitle}\nHTTP {HttpStatus} · {documentStatus}" :
                     IsOpen ? $"渲染树 v{PresentedVersion}\n{widgets.Count} 个 uGUI 对象" :
                     IsLoading ? "Ladybird 正在加载" : "窗口已关闭");
@@ -504,9 +625,12 @@ namespace Embeetle.Unity
             if (reorder)
                 widget.Rect.SetAsLastSibling();
             Place(widget.Rect, node.X - (parent?.Node.X ?? 0), node.Y - (parent?.Node.Y ?? 0), node.Width, node.Height);
-            widget.Rect.gameObject.SetActive(node.Display != "none");
+            GameObject target = widget.Rect.gameObject;
+            bool visible = node.Display != "none";
+            if (target.activeSelf != visible)
+                target.SetActive(visible);
 
-            Color background = CssColor(node.Background);
+            Color background = CssColor(node.Background.AsSpan());
             float radius = Number(node.BorderRadius);
             bool hasGradient = node.BackgroundImage != null && node.BackgroundImage.StartsWith("linear-gradient", StringComparison.Ordinal);
             if (node.Overflow == "hidden" && radius > 0 && widget.Rect.GetComponent<Mask>() == null)
@@ -528,10 +652,19 @@ namespace Embeetle.Unity
                     widget.Background = CreateGraphic<SamplerShape>("Background", widget.Rect);
                     widget.Background.transform.SetAsFirstSibling();
                 }
-                var colors = rgb.Matches(node.BackgroundImage ?? "");
-                Color start = hasGradient && colors.Count >= 2 ? CssColor(colors[0].Value) : background;
-                Color end = hasGradient && colors.Count >= 2 ? CssColor(colors[colors.Count - 1].Value) : background;
-                widget.Background.SetPaint(start, end, radius);
+                Color start = background;
+                Color end = background;
+                if (hasGradient)
+                {
+                    int first = node.BackgroundImage.IndexOf("rgb", StringComparison.Ordinal);
+                    int last = node.BackgroundImage.LastIndexOf("rgb", StringComparison.Ordinal);
+                    if (first >= 0 && last > first)
+                    {
+                        start = CssColor(node.BackgroundImage.AsSpan(first));
+                        end = CssColor(node.BackgroundImage.AsSpan(last));
+                    }
+                }
+                widget.Background.SetPaint(start, end, radius, hasGradient ? ReadGradientAngle(node.BackgroundImage) : 90);
                 widget.Background.canvasRenderer.SetAlpha(node.Opacity);
 
                 if (!session.IsInteractive && node.Tag == "button" && widget.Rect.GetComponent<Button>() == null)
@@ -545,9 +678,10 @@ namespace Embeetle.Unity
             {
                 if (widget.Image == null)
                     widget.Image = CreateGraphic<RawImage>("Image", widget.Rect);
+                widget.Image.enabled = true;
                 Texture2D texture = GetTexture(node.ImageData);
                 widget.Image.texture = texture;
-                widget.Image.uvRect = node.ImageFit == "cover" ? CoverImage(texture, node) : new Rect(0, 0, 1, 1);
+                widget.Image.uvRect = node.ImageFit == "cover" ? CoverImage(texture, node) : ReadImageUv(node.ImageFit);
                 Vector2 size = new Vector2(node.Width, node.Height);
                 if (node.ImageFit == "contain")
                 {
@@ -556,6 +690,10 @@ namespace Embeetle.Unity
                 }
                 Place(widget.Image.rectTransform, (node.Width - size.x) / 2, (node.Height - size.y) / 2, size.x, size.y);
                 widget.Image.canvasRenderer.SetAlpha(node.Opacity);
+            }
+            else if (widget.Image != null)
+            {
+                widget.Image.enabled = false;
             }
 
             if (!string.IsNullOrEmpty(node.Text) || widget.Text != null)
@@ -567,7 +705,7 @@ namespace Embeetle.Unity
                 widget.Text.fontStyle = EmbeetleUnityFont.Style(Number(node.FontWeight) >= 600,
                     node.FontStyle.StartsWith("italic", StringComparison.Ordinal) || node.FontStyle.StartsWith("oblique", StringComparison.Ordinal));
                 widget.Text.supportRichText = false;
-                widget.Text.color = CssColor(node.Foreground);
+                widget.Text.color = CssColor(node.Foreground.AsSpan());
                 widget.Text.canvasRenderer.SetAlpha(node.Opacity);
                 widget.Text.alignment = node.Tag == "button" ? TextAnchor.MiddleCenter : TextAnchor.UpperLeft;
                 widget.Text.horizontalOverflow = node.Tag == "text-line" ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
@@ -584,6 +722,35 @@ namespace Embeetle.Unity
             float width = Mathf.Min(1, ratio);
             float height = Mathf.Min(1, 1 / ratio);
             return new Rect((1 - width) * 0.5f, (1 - height) * 0.5f, width, height);
+        }
+
+        private static float ReadGradientAngle(string value)
+        {
+            const string prefix = "linear-gradient(";
+            int suffix = value.IndexOf("deg,", prefix.Length, StringComparison.Ordinal);
+            if (suffix < 0)
+                return 90;
+            return float.TryParse(value.AsSpan(prefix.Length, suffix - prefix.Length), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out float angle) ? angle : 90;
+        }
+
+        private static Rect ReadImageUv(string value)
+        {
+            if (!value.StartsWith("uv:", StringComparison.Ordinal))
+                return new Rect(0, 0, 1, 1);
+            ReadOnlySpan<char> source = value.AsSpan(3);
+            Span<float> coordinates = stackalloc float[4];
+            for (int index = 0; index < coordinates.Length; ++index)
+            {
+                int delimiter = source.IndexOf(',');
+                if ((index < coordinates.Length - 1 && delimiter < 0) ||
+                    !float.TryParse(delimiter < 0 ? source : source.Slice(0, delimiter), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out coordinates[index]))
+                    return new Rect(0, 0, 1, 1);
+                if (delimiter >= 0)
+                    source = source.Slice(delimiter + 1);
+            }
+            return new Rect(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
         }
 
         private void AddStatus()
@@ -656,17 +823,36 @@ namespace Embeetle.Unity
             return graphic;
         }
 
-        private static float Number(string value, float fallback = 0) =>
-            float.TryParse(value?.Replace("px", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float number) ? number : fallback;
+        private static float Number(string value, float fallback = 0) => Number(value.AsSpan(), fallback);
 
-        private static Color CssColor(string value)
+        private static float Number(ReadOnlySpan<char> value, float fallback = 0)
         {
-            Match match = rgb.Match(value ?? "");
-            if (!match.Success)
+            if (value.EndsWith("px".AsSpan(), StringComparison.Ordinal))
+                value = value.Slice(0, value.Length - 2);
+            return float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float number) ? number : fallback;
+        }
+
+        private static Color CssColor(ReadOnlySpan<char> value)
+        {
+            if (!value.StartsWith("rgb".AsSpan(), StringComparison.Ordinal))
                 return Color.clear;
-            string[] channels = match.Groups[1].Value.Split(',');
-            return new Color(Number(channels[0]) / 255, Number(channels[1]) / 255, Number(channels[2]) / 255,
-                channels.Length > 3 ? Number(channels[3], 1) : 1);
+            int start = value.IndexOf('(');
+            int end = value.IndexOf(')');
+            if (start < 0 || end <= start)
+                return Color.clear;
+            ReadOnlySpan<char> channels = value.Slice(start + 1, end - start - 1);
+            float red = ReadChannel(ref channels);
+            float green = ReadChannel(ref channels);
+            float blue = ReadChannel(ref channels);
+            return new Color(red / 255, green / 255, blue / 255, Number(channels, 1));
+        }
+
+        private static float ReadChannel(ref ReadOnlySpan<char> channels)
+        {
+            int next = channels.IndexOf(',');
+            float result = Number(next < 0 ? channels : channels.Slice(0, next));
+            channels = next < 0 ? default : channels.Slice(next + 1);
+            return result;
         }
     }
 }

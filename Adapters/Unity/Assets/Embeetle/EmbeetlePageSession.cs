@@ -12,20 +12,26 @@ namespace Embeetle.Unity
         internal const int PreviewHeight = 810;
         internal readonly struct Batch
         {
+            private readonly EmbeetlePageSession owner;
             public readonly uint PageId;
             public readonly ulong Base;
             public readonly ulong Version;
             public readonly byte[] Data;
+            public readonly int Length;
             public readonly int ThreadId;
 
-            public Batch(uint pageId, ulong baseVersion, ulong version, byte[] data)
+            public Batch(EmbeetlePageSession owner, uint pageId, ulong baseVersion, ulong version, byte[] data, int length)
             {
+                this.owner = owner;
                 PageId = pageId;
                 Base = baseVersion;
                 Version = version;
                 Data = data;
-                ThreadId = Thread.CurrentThread.ManagedThreadId;
+                Length = length;
+                ThreadId = Environment.CurrentManagedThreadId;
             }
+
+            public void Release() => owner.KeepBatchBuffer(Data);
         }
 
         private static int lastTickFrame = -1;
@@ -33,7 +39,8 @@ namespace Embeetle.Unity
         private static readonly EmbeetleNative.BatchCallback callback = RouteBatch;
         private static readonly HashSet<EmbeetlePageSession> sessions = new HashSet<EmbeetlePageSession>();
         internal static bool HasOpenPages => sessions.Count != 0;
-        private readonly Queue<Batch> pending = new Queue<Batch>();
+        private readonly Queue<Batch> pending = new Queue<Batch>(4);
+        private byte[] spareBatchBuffer;
         private GCHandle callbackContext;
         private IntPtr page;
 
@@ -135,14 +142,29 @@ namespace Embeetle.Unity
 
         private void OnBatch(uint pageId, ulong baseVersion, ulong version, IntPtr bytes, uint length)
         {
+            byte[] copy = null;
             try
             {
-                var copy = new byte[checked((int)length)];
-                Marshal.Copy(bytes, copy, 0, copy.Length);
-                pending.Enqueue(new Batch(pageId, baseVersion, version, copy));
+                int count = checked((int)length);
+                // 回调随同步 Web 请求交付。上次消费完的缓冲区可以直接交给下一批。
+                int previousCapacity = spareBatchBuffer?.Length ?? 0;
+                if (spareBatchBuffer != null && previousCapacity >= count)
+                {
+                    copy = spareBatchBuffer;
+                    spareBatchBuffer = null;
+                }
+                else
+                {
+                    int growth = previousCapacity <= int.MaxValue / 2 ? previousCapacity * 2 : previousCapacity;
+                    copy = new byte[Math.Max(count, Math.Max(growth, 4096))];
+                }
+                Marshal.Copy(bytes, copy, 0, count);
+                pending.Enqueue(new Batch(this, pageId, baseVersion, version, copy, count));
             }
             catch (Exception error)
             {
+                if (copy != null)
+                    KeepBatchBuffer(copy);
                 CallbackError = error;
             }
         }
@@ -151,7 +173,7 @@ namespace Embeetle.Unity
 
         public bool RequestFullSnapshot()
         {
-            pending.Clear();
+            DiscardPending();
             return EmbeetleNative.RequestFullSnapshot(page) != 0;
         }
 
@@ -168,9 +190,22 @@ namespace Embeetle.Unity
         private void ReleaseCallback()
         {
             page = IntPtr.Zero;
-            pending.Clear();
+            DiscardPending();
+            spareBatchBuffer = null;
             if (callbackContext.IsAllocated)
                 callbackContext.Free();
+        }
+
+        private void DiscardPending()
+        {
+            while (pending.TryDequeue(out Batch batch))
+                batch.Release();
+        }
+
+        private void KeepBatchBuffer(byte[] buffer)
+        {
+            if (spareBatchBuffer == null || buffer.Length > spareBatchBuffer.Length)
+                spareBatchBuffer = buffer;
         }
     }
 }

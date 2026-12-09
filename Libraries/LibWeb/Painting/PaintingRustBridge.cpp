@@ -318,17 +318,12 @@ bool visit_host_paint_primitives(DOM::Document& document, Function<void(HostPain
                 .radius = primitive.radius,
                 .text = primitive.text_length ? StringView { primitive.text, primitive.text_length } : StringView {},
                 .font = static_cast<Gfx::Font const*>(primitive.font),
+                .image = static_cast<Gfx::DecodedImageFrame const*>(primitive.image),
+                .image_source = primitive.image_cropped ? Optional<Gfx::FloatRect> { primitive.image_source } : Optional<Gfx::FloatRect> {},
+                .gradient_end = primitive.gradient ? Optional<Gfx::Color> { Gfx::Color::from_bgra(primitive.gradient_end_argb) } : Optional<Gfx::Color> {},
+                .gradient_angle = primitive.gradient_angle,
             });
         });
-}
-
-Optional<Gfx::DecodedImageFrame> host_image_frame(DOM::Element& element)
-{
-    auto* image = as_if<HTML::HTMLImageElement>(element);
-    if (!image)
-        return {};
-    auto data = image->decoded_image_data();
-    return data ? data->current_frame() : Optional<Gfx::DecodedImageFrame> {};
 }
 
 OwnersOfVisualContextNodes describe_owners_of_visual_context_nodes(DOM::Document const& document, ReadonlySpan<u32> spatial_node_indices, ReadonlySpan<u32> effect_node_indices)

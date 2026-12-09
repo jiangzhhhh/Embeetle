@@ -11,6 +11,7 @@
 #include <AK/Utf16String.h>
 #include <AK/Vector.h>
 #include <LibWeb/Export.h>
+#include <LibWeb/Forward.h>
 #include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
 #include <LibWebCommon/Page/PageId.h>
 #include <LibWebCommon/StorageAPI/StorageAreaId.h>
@@ -35,6 +36,7 @@ public:
     virtual ~StorageAreaMirrorClient() = default;
 
     virtual StorageAreaConnection connect_to_storage_area(PageId, StorageEndpointType, HTML::EnvironmentId const&) = 0;
+    virtual StorageAreaConnection connect_to_storage_area_for_environment(PageId, StorageEndpointType, HTML::EnvironmentSettingsObject const&);
     virtual void disconnect_from_storage_area(StorageAreaId) = 0;
     virtual void set_storage_item(StorageAreaId, Utf16String const& key, Utf16String const& value, String const& document_url) = 0;
     virtual void remove_storage_item(StorageAreaId, Utf16String const& key, String const& document_url) = 0;

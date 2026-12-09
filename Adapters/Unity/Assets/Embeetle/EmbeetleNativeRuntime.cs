@@ -1,11 +1,10 @@
 #if UNITY_EDITOR_WIN || UNITY_EDITOR_OSX || (!UNITY_EDITOR && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX))
 using System;
-using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Embeetle.Unity
@@ -23,10 +22,42 @@ namespace Embeetle.Unity
         private static readonly UrlCallback CaptureNavigationCallback = CaptureNavigation;
         private static readonly DocumentCallback CaptureDocumentCallback = CaptureDocument;
         private static readonly FontMetricsCallback MeasureFontCallback = MeasureFont;
-        private static readonly ConcurrentQueue<Action> unityRequests = new ConcurrentQueue<Action>();
+        private enum WebOperation { Action, Tick, Pointer, Navigation, Document, Snapshot, Stop }
+
+        private struct FontRequest
+        {
+            public uint CodePoint;
+            public float Size;
+            public uint Style;
+            public IntPtr Metrics;
+        }
+
+        private struct PointerRequest
+        {
+            public EmbeetleNative.PointerEvent Type;
+            public int X, Y;
+            public float DeltaX, DeltaY;
+        }
+
+        private static readonly object fontSubmit = new object();
+        private static readonly object fontState = new object();
+        private static readonly AutoResetEvent fontDone = new AutoResetEvent(false);
+        private static readonly AutoResetEvent webWork = new AutoResetEvent(false);
         private static readonly AutoResetEvent requestReady = new AutoResetEvent(false);
+        private static FontRequest fontRequest;
+        private static bool fontPending;
+        private static int fontResult;
+        private static bool webDone;
+        private static WebOperation operation;
+        private static Action action;
+        private static Exception operationError;
+        private static int operationResult;
+        private static IntPtr operationPage;
+        private static PointerRequest pointer;
+        private static string navigation;
+        private static string documentUrl, documentTitle;
+        private static EmbeetleNative.LoadedDocument? loadedDocument;
         private static int unityThreadId;
-        private static BlockingCollection<Action> requests;
         private static Thread webThread;
         private static bool initialized;
 
@@ -42,32 +73,59 @@ namespace Embeetle.Unity
         [AOT.MonoPInvokeCallback(typeof(FontMetricsCallback))]
         private static int MeasureFont(IntPtr context, uint codePoint, float size, uint style, IntPtr metrics)
         {
+            // 布局辅助线程也可能测量字形。一次交接一个请求，等待期间 Unity 主线程仍可处理它。
+            lock (fontSubmit)
+            {
+                lock (fontState)
+                {
+                    fontRequest = new FontRequest { CodePoint = codePoint, Size = size, Style = style, Metrics = metrics };
+                    fontPending = true;
+                }
+                requestReady.Set();
+                fontDone.WaitOne();
+                return fontResult;
+            }
+        }
+
+        private static bool ProcessFontRequest()
+        {
+            FontRequest request;
+            lock (fontState)
+            {
+                if (!fontPending)
+                    return false;
+                request = fontRequest;
+                fontPending = false;
+            }
+            fontResult = 0;
             try
             {
-                var result = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-                unityRequests.Enqueue(() =>
+                if (EmbeetleUnityFont.TryMeasure(request.CodePoint, request.Size, request.Style, out var value))
                 {
-                    try
-                    {
-                        bool measured = EmbeetleUnityFont.TryMeasure(codePoint, size, style, out var value);
-                        if (measured)
-                            Marshal.StructureToPtr(value, metrics, false);
-                        result.SetResult(measured ? 1 : 0);
-                    }
-                    catch (Exception error)
-                    {
-                        result.SetException(error);
-                    }
-                });
-                requestReady.Set();
-                return result.Task.GetAwaiter().GetResult();
+                    WriteMetric(request.Metrics, 0, value.Advance);
+                    WriteMetric(request.Metrics, 4, value.Left);
+                    WriteMetric(request.Metrics, 8, value.Top);
+                    WriteMetric(request.Metrics, 12, value.Width);
+                    WriteMetric(request.Metrics, 16, value.Height);
+                    WriteMetric(request.Metrics, 20, value.Ascent);
+                    WriteMetric(request.Metrics, 24, value.Descent);
+                    WriteMetric(request.Metrics, 28, value.LineGap);
+                    fontResult = 1;
+                }
             }
             catch (Exception error)
             {
                 Debug.LogException(error);
-                return 0;
             }
+            finally
+            {
+                fontDone.Set();
+            }
+            return true;
         }
+
+        private static void WriteMetric(IntPtr target, int offset, float value) =>
+            Marshal.WriteInt32(target, offset, BitConverter.SingleToInt32Bits(value));
 
         internal static IntPtr LoadUrl(uint pageId, uint width, uint height, string url, EmbeetleNative.BatchCallback callback, IntPtr context)
         {
@@ -78,27 +136,21 @@ namespace Embeetle.Unity
 
         internal static EmbeetleNative.LoadedDocument? ReadLoadedDocument(IntPtr page)
         {
-            return OnWebThread<EmbeetleNative.LoadedDocument?>(() =>
-            {
-                int available = GetHttpResponse(page, out uint status, out uint size);
-                if (available < 0)
-                    throw new InvalidOperationException("Embeetle 无法加载 HTTP 文档。");
-                if (available == 0)
-                    return null;
+            RunWebOperation(WebOperation.Document, page);
+            var result = loadedDocument;
+            loadedDocument = null;
+            return result;
+        }
 
-                var fields = new string[2];
-                var handle = GCHandle.Alloc(fields);
-                try
-                {
-                    if (GetParsedDocument(page, CaptureDocumentCallback, GCHandle.ToIntPtr(handle)) != 1)
-                        return null;
-                    return new EmbeetleNative.LoadedDocument(status, size, fields[0], fields[1]);
-                }
-                finally
-                {
-                    handle.Free();
-                }
-            });
+        private static void PollLoadedDocument(IntPtr page)
+        {
+            int available = GetHttpResponse(page, out uint status, out uint size);
+            if (available < 0)
+                throw new InvalidOperationException("Embeetle 无法加载 HTTP 文档。");
+            if (available == 0 || GetParsedDocument(page, CaptureDocumentCallback, IntPtr.Zero) != 1)
+                return;
+            loadedDocument = new EmbeetleNative.LoadedDocument(status, size, documentUrl, documentTitle);
+            documentUrl = documentTitle = null;
         }
 
         internal static IntPtr CreatePage(uint pageId, uint width, uint height, byte[] html, EmbeetleNative.BatchCallback callback, IntPtr context)
@@ -127,36 +179,24 @@ namespace Embeetle.Unity
         }
 
         internal static string TakeNavigation(IntPtr page)
-            => OnWebThread(() => ReadNavigationOnWebThread(page));
-
-        private static string ReadNavigationOnWebThread(IntPtr page)
         {
-            var result = new string[1];
-            var handle = GCHandle.Alloc(result);
-            try
-            {
-                ReadNavigation(page, CaptureNavigationCallback, GCHandle.ToIntPtr(handle));
-                return result[0];
-            }
-            finally
-            {
-                handle.Free();
-            }
+            RunWebOperation(WebOperation.Navigation, page);
+            string result = navigation;
+            navigation = null;
+            return result;
         }
 
         [AOT.MonoPInvokeCallback(typeof(UrlCallback))]
         private static void CaptureNavigation(IntPtr context, IntPtr url, uint length)
         {
-            var result = (string[])GCHandle.FromIntPtr(context).Target;
-            result[0] = DecodeUtf8(url, length);
+            navigation = DecodeUtf8(url, length);
         }
 
         [AOT.MonoPInvokeCallback(typeof(DocumentCallback))]
         private static void CaptureDocument(IntPtr context, IntPtr url, uint urlLength, IntPtr title, uint titleLength)
         {
-            var result = (string[])GCHandle.FromIntPtr(context).Target;
-            result[0] = DecodeUtf8(url, urlLength);
-            result[1] = DecodeUtf8(title, titleLength);
+            documentUrl = DecodeUtf8(url, urlLength);
+            documentTitle = DecodeUtf8(title, titleLength);
         }
 
         private static string DecodeUtf8(IntPtr text, uint length)
@@ -230,12 +270,11 @@ namespace Embeetle.Unity
 
         private static void StopWebThread()
         {
-            if (requests == null)
+            if (webThread == null)
                 return;
-            requests.CompleteAdding();
+            operation = WebOperation.Stop;
+            webWork.Set();
             webThread.Join();
-            requests.Dispose();
-            requests = null;
             webThread = null;
         }
 #endif
@@ -243,14 +282,8 @@ namespace Embeetle.Unity
         private static void StartWebThread()
         {
             unityThreadId = Thread.CurrentThread.ManagedThreadId;
-            requests = new BlockingCollection<Action>();
-            BlockingCollection<Action> queue = requests;
             // LibWeb 的 JS 和布局递归需要自己的栈，不能依赖 Unity Player 主线程的栈大小。
-            webThread = new Thread(() =>
-            {
-                foreach (Action request in queue.GetConsumingEnumerable())
-                    request();
-            }, WebThreadStackBytes)
+            webThread = new Thread(WebLoop, WebThreadStackBytes)
             {
                 IsBackground = true,
                 Name = "Embeetle Web"
@@ -260,42 +293,85 @@ namespace Embeetle.Unity
 
         private static T OnWebThread<T>(Func<T> run)
         {
-            // Unity 等待 Web 调用时同时处理字形查询，避免两个线程相互等待。
-            var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (requests == null)
-                StartWebThread();
-            if (Thread.CurrentThread.ManagedThreadId != unityThreadId)
-                throw new InvalidOperationException("Embeetle 的 Unity 调用必须在主线程执行。");
-            requests.Add(() =>
+            T result = default;
+            Action work = () => result = run();
+            RunWebOperation(WebOperation.Action, work: work);
+            return result;
+        }
+
+        private static void WebLoop()
+        {
+            while (true)
             {
+                webWork.WaitOne();
+                if (operation == WebOperation.Stop)
+                    return;
                 try
                 {
-                    result.SetResult(run());
+                    switch (operation)
+                    {
+                        case WebOperation.Action:
+                            action();
+                            break;
+                        case WebOperation.Tick:
+                            operationResult = NativeTick();
+                            break;
+                        case WebOperation.Pointer:
+                            operationResult = NativeSendPointer(operationPage, pointer.Type, pointer.X, pointer.Y, pointer.DeltaX, pointer.DeltaY);
+                            break;
+                        case WebOperation.Navigation:
+                            navigation = null;
+                            ReadNavigation(operationPage, CaptureNavigationCallback, IntPtr.Zero);
+                            break;
+                        case WebOperation.Document:
+                            PollLoadedDocument(operationPage);
+                            break;
+                        case WebOperation.Snapshot:
+                            operationResult = NativeRequestFullSnapshot(operationPage);
+                            break;
+                    }
                 }
                 catch (Exception error)
                 {
-                    result.SetException(error);
+                    operationError = error;
                 }
                 finally
                 {
+                    Volatile.Write(ref webDone, true);
                     requestReady.Set();
                 }
-            });
-            while (!result.Task.IsCompleted)
-            {
-                if (unityRequests.TryDequeue(out Action request))
-                    request();
-                else
-                    requestReady.WaitOne();
             }
-            return result.Task.GetAwaiter().GetResult();
         }
 
-        internal static int SendPointer(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY) =>
-            OnWebThread(() => NativeSendPointer(page, type, x, y, wheelX, wheelY));
+        private static int RunWebOperation(WebOperation next, IntPtr page = default, Action work = null, PointerRequest input = default)
+        {
+            if (webThread == null)
+                StartWebThread();
+            if (Thread.CurrentThread.ManagedThreadId != unityThreadId)
+                throw new InvalidOperationException("Embeetle 的 Unity 调用必须在主线程执行。");
+            operation = next;
+            operationPage = page;
+            pointer = input;
+            action = work;
+            operationError = null;
+            Volatile.Write(ref webDone, false);
+            webWork.Set();
+            while (!Volatile.Read(ref webDone))
+            {
+                if (!ProcessFontRequest())
+                    requestReady.WaitOne();
+            }
+            action = null;
+            if (operationError is Exception error)
+                ExceptionDispatchInfo.Capture(error).Throw();
+            return operationResult;
+        }
 
-        internal static int Tick() => OnWebThread(NativeTick);
-        internal static int RequestFullSnapshot(IntPtr page) => OnWebThread(() => NativeRequestFullSnapshot(page));
+        internal static int SendPointer(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float deltaX, float deltaY) =>
+            RunWebOperation(WebOperation.Pointer, page, input: new PointerRequest { Type = type, X = x, Y = y, DeltaX = deltaX, DeltaY = deltaY });
+
+        internal static int Tick() => RunWebOperation(WebOperation.Tick);
+        internal static int RequestFullSnapshot(IntPtr page) => RunWebOperation(WebOperation.Snapshot, page);
         internal static int ClosePage(IntPtr page) => OnWebThread(() => NativeClosePage(page));
         internal static int CloseAllPages() => OnWebThread(NativeCloseAllPages);
 

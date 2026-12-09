@@ -1,9 +1,9 @@
 add_library(EmbeetleNet STATIC InProcessNetwork.cpp)
 target_link_libraries(EmbeetleNet PRIVATE LibCore LibFetch LibHTTP CURL::libcurl)
 
-add_library(Embeetle SHARED Embeetle.cpp EmbeddedPage.cpp HostFont.cpp Embeetle.h)
+add_library(Embeetle SHARED Embeetle.cpp EmbeddedPage.cpp HostFont.cpp InProcessStorage.cpp Embeetle.h)
 ladybird_library_setup(Embeetle)
-target_link_libraries(Embeetle PRIVATE EmbeetleNet LibCore LibGC LibGfx LibHTTP LibImageDecoders LibURL LibWeb LibWebCommon harfbuzz)
+target_link_libraries(Embeetle PRIVATE EmbeetleNet LibCore LibGC LibGfx LibHTTP LibImageDecoders LibMediaClient LibURL LibWeb LibWebCommon harfbuzz)
 add_dependencies(Embeetle LibWeb)
 target_include_directories(Embeetle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if (WIN32)

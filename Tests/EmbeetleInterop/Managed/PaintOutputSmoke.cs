@@ -49,10 +49,66 @@ internal static class PaintOutputSmoke
             throw new DirectoryNotFoundException("Run the smoke test from the Embeetle repository root.");
         string resources = Path.Combine(root, "Base", "res");
         library = Path.GetFullPath(library);
+        RunOnWebThread(library, resources, VerifyWebStorage);
         RunOnWebThread(library, resources, VerifyPaint);
         RunOnWebThread(library, resources, VerifyNetwork);
         RunOnWebThread(library, resources, VerifyHostFont);
-        Console.WriteLine("PASS direct SDK shutdown and unload three times in one process");
+        Console.WriteLine("PASS direct SDK shutdown and unload four times in one process");
+    }
+
+    private static void VerifyWebStorage(PageRuntime runtime)
+    {
+        void Check(string code, string origin = "https://storage-test.invalid/")
+        {
+            nint page = runtime.OpenHtml($$"""
+                <!doctype html><div id="result">STORAGE_WAIT</div>
+                <script>
+                const output = document.getElementById("result");
+                try {
+                    {{code}}
+                    output.textContent = "STORAGE_OK";
+                } catch {
+                    output.textContent = "STORAGE_ERROR";
+                }
+                </script>
+                """, origin);
+            try
+            {
+                runtime.WaitFor(() => runtime.HasText("STORAGE_OK") || runtime.HasText("STORAGE_ERROR"));
+                Require(runtime.HasText("STORAGE_OK"), "The embedded page failed to write or read Web Storage");
+            }
+            finally
+            {
+                runtime.Close(page);
+            }
+        }
+
+        Check("""
+            localStorage.setItem("value", "1");
+            sessionStorage.setItem("session", "1");
+            if (localStorage.getItem("value") !== "1" || sessionStorage.getItem("session") !== "1")
+                throw new Error();
+            localStorage.setItem("keep", "2");
+            for (let i = 0; i < 32; ++i) {
+                localStorage.setItem("temporary", String(i));
+                localStorage.removeItem("temporary");
+            }
+            if (localStorage.length !== 2 || localStorage.key(0) !== "value")
+                throw new Error();
+            """);
+        Check("""
+            if (localStorage.getItem("value") !== "1" || sessionStorage.getItem("session") !== null)
+                throw new Error();
+            localStorage.clear();
+            if (localStorage.length !== 0) throw new Error();
+            """, "https://storage-test.invalid/next");
+        Check("""
+            localStorage.setItem("value", "3");
+            """);
+        Check("""
+            if (localStorage.getItem("value") !== null) throw new Error();
+            """, "https://other-storage-test.invalid/");
+        Console.WriteLine("PASS Web Storage reads, mutations, same-origin sharing and session isolation");
     }
 
     private static void VerifyHostFont(PageRuntime runtime)
@@ -102,9 +158,19 @@ internal static class PaintOutputSmoke
         runtime.WaitFor(() => runtime.Widgets.ContainsKey(stableId));
         runtime.Close(page);
 
-        page = runtime.OpenHtml("<!doctype html><div style='width:80px;height:80px;background:linear-gradient(red,blue)'>FALLBACK</div>");
-        runtime.WaitFor(() => runtime.HasText("FALLBACK"));
-        Require(runtime.Widgets.Keys.All(key => key.StartsWith("web-", StringComparison.Ordinal)), "Gradient did not use the fallback");
+        page = runtime.OpenHtml("""
+            <!doctype html><body style="margin:0;min-height:1500px">
+            <div style="width:80px;height:80px;background:linear-gradient(red,blue)">GRADIENT</div>
+            <div style="margin-top:550px">AFTER_GRADIENT_SCROLL</div>
+            """);
+        runtime.WaitFor(() => runtime.HasText("GRADIENT"));
+        Require(runtime.Widgets.Keys.All(key => key.StartsWith("paint-", StringComparison.Ordinal)) &&
+            runtime.Widgets.Values.Any(widget => widget.Gradient.StartsWith("linear-gradient(", StringComparison.Ordinal)),
+            "Gradient did not arrive in the recorded first frame");
+        runtime.Pointer(page, 3, 200, 150, 550);
+        runtime.WaitFor(() => runtime.HasText("AFTER_GRADIENT_SCROLL"));
+        Require(runtime.Widgets.Keys.All(key => key.StartsWith("paint-", StringComparison.Ordinal)),
+            "Scrolling did not preserve the recorded output");
         runtime.Close(page);
 
         page = runtime.OpenHtml("""
@@ -117,7 +183,25 @@ internal static class PaintOutputSmoke
         runtime.Close(page);
         Console.WriteLine("PASS media enumeration request and page closure without a camera server");
 
-        Console.WriteLine("PASS layout synchronization, recorded order, clip, text delta, scrolling, stable ID and fallback");
+        page = runtime.OpenHtml("""
+            <!doctype html><div id="media-status">MEDIA_WAIT</div>
+            <video id="preview" width="160" height="90" autoplay muted
+                poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1YQAAAAASUVORK5CYII="></video>
+            <script>
+            const video = document.getElementById("preview");
+            video.addEventListener("error", () => {
+                document.getElementById("media-status").textContent = "MEDIA_REJECTED";
+            });
+            video.src = "data:video/webm;base64,GkXfow==";
+            </script>
+            """);
+        runtime.WaitFor(() => runtime.HasText("MEDIA_REJECTED"));
+        Require(runtime.Widgets.Values.Any(widget => widget.Tag == "img" && widget.Image.Length > 0),
+            "Failed media source suppressed the recorded video poster");
+        runtime.Close(page);
+        Console.WriteLine("PASS unavailable media reports an error and preserves the recorded poster");
+
+        Console.WriteLine("PASS layout synchronization, recorded order, clip, text delta, scrolling, stable ID and recorded gradient");
     }
 
     private static void VerifyNetwork(PageRuntime runtime)
@@ -138,6 +222,8 @@ internal static class PaintOutputSmoke
         server.ReleaseImage.TrySetResult();
         runtime.WaitFor(() => runtime.Widgets.Values.Any(widget => widget.Tag == "img" && widget.Image.Length > 0));
         Widget image = runtime.Widgets.Values.First(widget => widget.Tag == "img" && widget.Image.Length > 0);
+        Require(runtime.Widgets.Keys.All(key => key.StartsWith("paint-", StringComparison.Ordinal)),
+            "The decoded image caused the page to leave recorded output");
         Require(Convert.FromBase64String(image.Image).AsSpan().StartsWith(new byte[] { 0x89, 80, 78, 71, 13, 10, 26, 10 })
             && runtime.Version > version, "Decoded PNG did not arrive in a newer batch");
         runtime.Close(page);
@@ -166,7 +252,7 @@ internal static class PaintOutputSmoke
     }
 
     private sealed record Widget(string Tag, string Parent, string Text, string Background, uint Rank,
-        (float X, float Y, float Width, float Height) Rect, string Image);
+        (float X, float Y, float Width, float Height) Rect, string Image, string Gradient);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern nint LoadLibraryExW(string name, nint file, uint flags);
@@ -288,9 +374,9 @@ internal static class PaintOutputSmoke
             return 1;
         }
 
-        internal nint OpenHtml(string html)
+        internal nint OpenHtml(string html, string url = "https://paint-test.invalid/")
         {
-            byte[] address = Encoding.UTF8.GetBytes("https://paint-test.invalid/");
+            byte[] address = Encoding.UTF8.GetBytes(url);
             byte[] mime = Encoding.UTF8.GetBytes("text/html; charset=utf-8");
             byte[] text = Encoding.UTF8.GetBytes(html);
             ResetPage();
@@ -363,7 +449,7 @@ internal static class PaintOutputSmoke
                     uint rank = nodes.ReadUInt32();
                     var rect = (nodes.ReadSingle(), nodes.ReadSingle(), nodes.ReadSingle(), nodes.ReadSingle());
                     nodes.ReadSingle();
-                    Widgets[fields[0]] = new Widget(fields[1], fields[2], fields[3], fields[6], rank, rect, image);
+                    Widgets[fields[0]] = new Widget(fields[1], fields[2], fields[3], fields[6], rank, rect, image, fields[7]);
                 }
                 uint removed = nodes.ReadUInt32();
                 for (uint i = 0; i < removed; ++i)

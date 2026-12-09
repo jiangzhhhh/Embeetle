@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
@@ -7,6 +8,8 @@ namespace Embeetle.Unity
     internal static class EmbeetleUnityFont
     {
         private static Font shared;
+        private static readonly Dictionary<ulong, Metrics> glyphMetrics = new Dictionary<ulong, Metrics>();
+        private static readonly Dictionary<char, string> glyphText = new Dictionary<char, string>();
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Metrics
@@ -54,7 +57,15 @@ namespace Embeetle.Unity
             if (codePoint > char.MaxValue || char.IsSurrogate((char)codePoint))
                 return false;
             char character = (char)codePoint;
-            font.RequestCharactersInTexture(character.ToString(), size, fontStyle);
+            ulong key = ((ulong)(uint)size << 18) | ((ulong)fontStyle << 16) | character;
+            if (glyphMetrics.TryGetValue(key, out metrics))
+                return true;
+            if (!glyphText.TryGetValue(character, out string text))
+            {
+                text = character.ToString();
+                glyphText.Add(character, text);
+            }
+            font.RequestCharactersInTexture(text, size, fontStyle);
             if (!font.GetCharacterInfo(character, out CharacterInfo glyph, size, fontStyle))
                 return false;
             metrics.Advance = glyph.advance;
@@ -62,6 +73,7 @@ namespace Embeetle.Unity
             metrics.Top = glyph.maxY;
             metrics.Width = glyph.maxX - glyph.minX;
             metrics.Height = glyph.maxY - glyph.minY;
+            glyphMetrics.Add(key, metrics);
             return true;
         }
     }

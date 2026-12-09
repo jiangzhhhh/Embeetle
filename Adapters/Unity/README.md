@@ -1,11 +1,11 @@
 # Embeetle Unity uGUI 适配
 
-本工程用于 Windows x64 和 macOS Unity Editor 的 uGUI 接入演示。每个窗口通过 DLL Loader 将 [HTML sampler](Assets/Resources/DomCssSampler.html) 交给进程内 Web 线程上的 LibWeb，实时执行脚本、CSS 动画和布局。原生适配器按 `data-node` 标出要呈现的节点，Unity 把收到的差异应用到 uGUI。
+本工程用 uGUI 显示进程内 LibWeb 的输出。交互页面与 HTTP(S) 页面消费 LibWeb 的绘制记录。用于检查 DOM 和 CSS 的 [HTML sampler](Assets/Resources/DomCssSampler.html) 单独按 `data-node` 呈现节点。
 
 1. 按 [Unity Player 接入](#unity-player-接入) 导入 [Embeetle SDK](../../Libraries/LibEmbeetle/README.md) 和 Ladybird 资源。Editor 也可以直接加载仓库 `Build` 目录下的 SDK。
 2. 用 Unity 2022.3.49f1c1 打开此目录和 `Assets/EmbeetleSampler.unity`。进入 Play Mode，选中 Hierarchy 里的 `Embeetle Window`，在 Inspector 的 **动态库** 区域点 **加载 SDK**。页面随即打开，「CSS 动画」卡片显示滑块往返和圆点缩放、淡入淡出。
 
-Unity 主线程每帧请求一次 `Embeetle_Tick`，由加载器进程推进所有打开的页面。每个页面收到以版本 `0` 为基准的全量，然后收到连续版本的二进制增量。窗口在 `Update` 中应用数据。版本失步时请求下一次 `Tick` 发送全量。Inspector 显示窗口状态、URL、当前版本和待处理批次。关闭窗口会销毁对应的原生页面。
+Unity 主线程每帧请求一次 `Embeetle_Tick`，由宿主进程内的 Web 线程推进所有打开的页面。每个页面收到以版本 `0` 为基准的全量，然后收到连续版本的二进制增量。窗口在 `Update` 中应用数据。版本失步时请求下一次 `Tick` 发送全量。Inspector 显示窗口状态、URL、当前版本和待处理批次。关闭窗口会销毁对应的原生页面。
 
 ## 手动加载 DLL
 
@@ -21,7 +21,7 @@ Windows 会在 Editor 进程内保留已经初始化的 OpenSSL 共享库。Embe
 
 ## 加载 QQ 首页
 
-构建完整的 ABI 6 SDK，并在 `Embeetle Window` 的 Inspector 点 **加载 SDK**。把初始 URL 改为 `qq.com`，再点 **打开**。URL 交给 Embeetle，LibWeb 通过注入的进程内网络模块获取主文档和子资源。LibWeb 按 1440 × 810 CSS 像素计算布局，Unity 消费增量并按 Game View 大小缩放。Inspector 会显示最终 URL、文档标题、HTTP 状态和呈现版本。
+构建完整的 ABI 6 SDK，并在 `Embeetle Window` 的 Inspector 点 **加载 SDK**。把初始 URL 改为 `qq.com`，再点 **打开**。LibWeb 通过进程内网络模块获取主文档和子资源，按 1440 × 810 CSS 像素计算布局。Unity 将首帧和滚动后的绘制记录增量应用到 uGUI，并按 Game View 大小缩放。Inspector 会显示最终 URL、文档标题、HTTP 状态和呈现版本。
 
 鼠标主键和滚轮交给 LibWeb 处理，页面可监听 `click`、`wheel`、`scroll`。滚动和脚本修改后的图元通过同一版本化协议更新。普通同窗口 HTTP(S) GET 链接重新进入 Embeetle 的 URL 加载入口。子框架、独立弹窗和输入法仍需接入。
 

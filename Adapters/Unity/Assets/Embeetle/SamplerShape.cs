@@ -8,15 +8,18 @@ namespace Embeetle.Unity
     {
         private Color endColor;
         private float radius;
+        private float gradientAngle;
 
-        public void SetPaint(Color start, Color end, float cornerRadius)
+        public void SetPaint(Color start, Color end, float cornerRadius, float angle = 90)
         {
-            if (color == start && endColor == end && Mathf.Approximately(radius, cornerRadius))
+            if (color == start && endColor == end && Mathf.Approximately(radius, cornerRadius) &&
+                Mathf.Approximately(gradientAngle, angle))
                 return;
 
             color = start;
             endColor = end;
             radius = cornerRadius;
+            gradientAngle = angle;
             SetVerticesDirty();
         }
 
@@ -25,7 +28,11 @@ namespace Embeetle.Unity
             mesh.Clear();
             Rect rect = GetPixelAdjustedRect();
             float corner = Mathf.Clamp(radius, 0, Mathf.Min(rect.width, rect.height) * 0.5f);
-            mesh.AddVert(rect.center, Color.Lerp(color, endColor, 0.5f), Vector2.zero);
+            Vector2 centerPoint = rect.center;
+            float radians = gradientAngle * Mathf.Deg2Rad;
+            var gradient = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
+            float gradientLength = Mathf.Abs(gradient.x) * rect.width + Mathf.Abs(gradient.y) * rect.height;
+            mesh.AddVert(centerPoint, Color.Lerp(color, endColor, 0.5f), Vector2.zero);
 
             const int segments = 6;
             for (int side = 0; side < 4; ++side)
@@ -36,7 +43,8 @@ namespace Embeetle.Unity
                 {
                     float angle = (side * 90f + index * 90f / segments) * Mathf.Deg2Rad;
                     Vector2 point = center + corner * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-                    mesh.AddVert(point, Color.Lerp(color, endColor, Mathf.InverseLerp(rect.xMin, rect.xMax, point.x)), Vector2.zero);
+                    float stop = gradientLength > 0 ? 0.5f + Vector2.Dot(point - centerPoint, gradient) / gradientLength : 0.5f;
+                    mesh.AddVert(point, Color.Lerp(color, endColor, stop), Vector2.zero);
                 }
             }
 
