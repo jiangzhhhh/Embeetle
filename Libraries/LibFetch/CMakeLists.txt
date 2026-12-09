@@ -67,7 +67,7 @@ set(GENERATED_SOURCES
 
 ladybird_lib(LibFetch fetch EXPLICIT_SYMBOL_EXPORT)
 target_link_libraries(LibFetch PUBLIC LibWebCommon)
-target_link_libraries(LibFetch PRIVATE LibCore LibCrypto LibHTTP LibIPC LibRequests LibTextCodec LibURL libweb_content_blocker_rust)
+target_link_libraries(LibFetch PRIVATE LibCore LibCrypto LibHTTP ${LADYBIRD_WEB_PROTOCOL_TARGET} LibRequests LibTextCodec LibURL libweb_content_blocker_rust)
 
 import_rust_crate(MANIFEST_PATH ContentBlocker/Rust/Cargo.toml CRATE_NAME libweb_content_blocker_rust FEATURES allocator FFI_HEADER ContentBlockerRustFFI.h)
 if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)

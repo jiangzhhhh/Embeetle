@@ -244,7 +244,7 @@ fn parked_ends() -> MutexGuard<'static, HashMap<u64, ParkedEnd>> {
 /// Parks the end, and returns its token. If the end may arrive in another process, this also returns what the data
 /// holder has to carry for that case.
 pub(crate) fn park_end(end: PortChannelEnd, may_leave_process: bool) -> (u64, Option<TransportHandle>) {
-    let (carried_transport, peer_transport) = if may_leave_process {
+    let (carried_transport, peer_transport) = if may_leave_process && libipc_rust::PROCESS_TRANSPORT_ENABLED {
         let (carried_transport, peer_transport) = MessagePortTransport::create_paired_handles();
         (Some(carried_transport), Some(peer_transport))
     } else {

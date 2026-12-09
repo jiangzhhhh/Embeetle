@@ -14,6 +14,21 @@ mod rust_demangle;
 #[path = "../../../RustPanic.rs"]
 mod rust_panic;
 
+static EMBEDDED_RUNTIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_embedded_runtime() {
+    EMBEDDED_RUNTIME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn is_embedded_runtime() -> bool {
+    EMBEDDED_RUNTIME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn stop_embedded_rendering_threads() {
+    stage_thread::stop_render_thread();
+    paint_stage::stop_paint_thread();
+}
+
 pub(crate) mod cow_column;
 pub(crate) mod cow_map;
 pub mod encoding_detection;

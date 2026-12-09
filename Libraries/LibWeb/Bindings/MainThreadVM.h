@@ -33,6 +33,8 @@ WEB_API void set_keeps_long_stack_traces(bool);
 // and destroys its VM and heap. The caller has run its closing steps and given up its roots. None of this ends the
 // thread or the process, and the agent's thread has to be the one that calls it. Other agents carry on.
 WEB_API void shut_down_agent();
+WEB_API void initialize_embedded_agent();
+WEB_API void shut_down_embedded_agent();
 
 // How many agents other than the window agent are alive in this process, on any thread.
 WEB_API size_t worker_agent_count();

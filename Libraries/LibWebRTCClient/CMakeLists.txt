@@ -13,4 +13,4 @@ set(GENERATED_SOURCES
 )
 
 ladybird_lib(LibWebRTCClient webrtcclient)
-target_link_libraries(LibWebRTCClient PRIVATE LibCore LibIPC)
+target_link_libraries(LibWebRTCClient PRIVATE LibCore ${LADYBIRD_WEB_PROTOCOL_TARGET})

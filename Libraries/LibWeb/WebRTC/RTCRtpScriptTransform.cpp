@@ -12,9 +12,12 @@
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/Worker.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/WebIDL/DOMException.h>
 #include <LibWeb/WebRTC/RTCRtpScriptTransform.h>
 
 namespace Web::WebRTC {
+
+extern "C" bool web_rust_supports_process_transport();
 
 GC_DEFINE_ALLOCATOR(RTCRtpScriptTransform);
 
@@ -24,6 +27,9 @@ WebIDL::ExceptionOr<GC::Ref<RTCRtpScriptTransform>> RTCRtpScriptTransform::const
     Optional<JS::Value> options,
     Optional<GC::RootVector<GC::Ref<JS::Object>>> const& transfer)
 {
+    if (!web_rust_supports_process_transport())
+        return WebIDL::NotSupportedError::create("Remote RTP transforms are unavailable in this runtime"_utf16);
+
     // 1. Let worker be undefined.
     GC::Ptr<HTML::Worker> worker;
 

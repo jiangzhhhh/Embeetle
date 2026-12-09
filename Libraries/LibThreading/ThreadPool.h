@@ -23,6 +23,7 @@ public:
 
     static ThreadPool& the();
     static ThreadPool& for_name_resolution();
+    static void shut_down_process_pools();
 
     size_t worker_count() const { return m_threads.size(); }
 
@@ -30,6 +31,7 @@ public:
 
 private:
     ThreadPool(size_t worker_count, StringView name);
+    void stop_and_join();
 
     intptr_t worker_thread_func();
 
@@ -37,6 +39,7 @@ private:
     ConditionVariable m_condition { m_mutex };
     Queue<Function<void()>> m_work_queue;
     Vector<NonnullRefPtr<Thread>> m_threads;
+    bool m_stopping { false };
 };
 
 }

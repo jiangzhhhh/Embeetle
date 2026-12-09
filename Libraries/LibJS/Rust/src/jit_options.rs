@@ -400,21 +400,18 @@ impl Options {
     /// these, or not written as one, is rejected: the process exits with a message that says why. With "help", the
     /// options are listed on stderr.
     pub fn from_environment() -> Self {
-        let Ok(value) = std::env::var("LIBJS_JIT") else {
-            return Self::default();
-        };
-        match Self::parse(&value) {
-            Ok(options) => {
-                if options.help {
-                    ak::warn!("{}", options.help_text());
-                }
-                options
-            }
+        let mut options = match std::env::var("LIBJS_JIT").map_or_else(|_| Ok(Self::default()), |value| Self::parse(&value)) {
+            Ok(options) => options,
             Err(error) => {
                 ak::warnln!("LIBJS_JIT: {error} (LIBJS_JIT=help lists the options)");
                 std::process::exit(1);
             }
+        };
+        options.sync |= crate::is_embedded_runtime();
+        if options.help {
+            ak::warn!("{}", options.help_text());
         }
+        options
     }
 
     /// The options a LIBJS_JIT value holds, from the defaults on, left to right, or why it is not a valid value.

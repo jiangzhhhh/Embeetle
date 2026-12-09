@@ -27,4 +27,4 @@ compile_ipc(${LADYBIRD_SOURCE_DIR}/Services/RequestServer/RequestServerControlCl
 compile_ipc(${LADYBIRD_SOURCE_DIR}/Services/RequestServer/RequestServerControl.ipc ${CMAKE_BINARY_DIR}/Services/RequestServer/RequestServerControlEndpoint.h)
 
 ladybird_lib(LibRequests requests)
-target_link_libraries(LibRequests PRIVATE LibCore LibHTTP LibIPC LibThreading LibURL)
+target_link_libraries(LibRequests PRIVATE LibCore LibHTTP ${LADYBIRD_WEB_PROTOCOL_TARGET} LibThreading LibURL)

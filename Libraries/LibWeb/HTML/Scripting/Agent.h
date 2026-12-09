@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/HashMap.h>
 #include <AK/Vector.h>
 #include <LibFetch/Fetch/Engine/FetchExecutor.h>
 #include <LibFetch/Fetch/Engine/NetworkActivityObservers.h>
@@ -35,6 +36,7 @@ struct WEB_API Agent {
 
     Bindings::WrapperWorld& main_world();
     Bindings::WrapperWorld const& main_world() const;
+    GC::Root<CSS::CSSStyleProperties>& cached_form_control_style(void const* key);
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#window-event-loop
     // The event loop of a similar-origin window agent is known as a window event loop.
@@ -72,6 +74,7 @@ private:
     // windows in one WebContent process currently share the process's
     // SimilarOriginWindowAgent; proper agent-cluster separation is future work.
     mutable GC::Root<Bindings::WrapperWorld> m_main_world;
+    HashMap<void const*, GC::Root<CSS::CSSStyleProperties>> m_form_control_styles;
 
     RefPtr<ScriptAbortHandle> m_script_abort_handle;
 

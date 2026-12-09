@@ -310,6 +310,10 @@ impl ProcessStyle {
     ) -> Option<std::thread::JoinHandle<()>> {
         let rules = self.user_agent_rules();
         let variant = pipeline::rule_store::UserAgentVariant::of_published_sheet(&rules, source_identity, failing)?;
+        if crate::is_embedded_runtime() {
+            self.rule_indexes.index_ahead(rules.store(), &variant);
+            return None;
+        }
         let process = Arc::clone(self);
         let thread = std::thread::Builder::new()
             .name("Style UA index".into())

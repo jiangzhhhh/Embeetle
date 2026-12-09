@@ -28,3 +28,12 @@ foreach(test_case IN ITEMS MetadataAndVersionOrder CallbackCopyLifetime ThreadHa
     )
     set_tests_properties(${test_case} PROPERTIES TIMEOUT 15)
 endforeach()
+
+set(EMBEETLE_SDK_LIBRARY "" CACHE FILEPATH "Absolute path to the packaged Embeetle SDK entry library")
+if (EMBEETLE_SDK_LIBRARY)
+    add_test(NAME PaintOutputSmoke COMMAND "${DOTNET_EXECUTABLE}" "${managed_output}/EmbeetleInteropTests.dll"
+        PaintOutputSmoke "${EMBEETLE_SDK_LIBRARY}")
+    set_tests_properties(PaintOutputSmoke PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+        TIMEOUT 60)
+endif()

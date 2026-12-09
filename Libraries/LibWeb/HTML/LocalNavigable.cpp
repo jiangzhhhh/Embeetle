@@ -5388,22 +5388,22 @@ bool LocalNavigable::note_clock_lane(ClockAnimations animations)
 // them.
 void LocalNavigable::arm_clock_lane(TickNow tick_now)
 {
-    // A test injects its ticks itself. The lanes of a same-process iframe's document still hear of the pointer moves the
-    // lane of the document around it hands them, which wait for a tick the test injects.
-    bool const manual = Compositor::RenderClock::the().is_manual_for_testing();
-    if (manual && is_local_root())
-        return;
     auto document = active_document();
     if (!document || !has_compositor_context())
         return;
     auto* arena = document->layout_node_arena_if_created();
     if (!arena)
         return;
+    // 测试自行注入节拍。同进程 iframe 仍接收父文档转发的指针移动，并等待测试注入的节拍。
+    auto& clock = Compositor::RenderClock::the();
+    bool const manual = clock.is_manual_for_testing();
+    if (manual && is_local_root())
+        return;
     auto handle = adopt_ref(*new Compositor::ClockTicksHandle { Layout::RustFFI::document_host_clock_ticks(arena->host()) });
     Optional<i64> tick_now_at;
     if (tick_now == TickNow::Yes && !manual)
         tick_now_at = static_cast<i64>(HighResolutionTime::unsafe_shared_current_time() * 1'000'000.0);
-    Compositor::RenderClock::the().arm_lane(compositor_context().id(), page().client().maximum_frames_per_second(), move(handle), tick_now_at);
+    clock.arm_lane(compositor_context().id(), page().client().maximum_frames_per_second(), move(handle), tick_now_at);
 }
 
 // Seals what a frame of `document` reads of the document and this navigable where the frame begins: the frame is built

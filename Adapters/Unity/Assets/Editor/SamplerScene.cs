@@ -7,7 +7,6 @@ using UnityEngine.UI;
 
 public static class SamplerScene
 {
-    [MenuItem("Embeetle/Create Sampler Scene")]
     public static void Create()
     {
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);

@@ -1,0 +1,517 @@
+using System.Diagnostics;
+using System.Net;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Net.Sockets;
+using System.Text;
+
+internal static class PaintOutputSmoke
+{
+    private const string Html = """
+        <!doctype html><style>
+        body{margin:0;min-height:720px;background:white}
+        #clip{position:absolute;left:20px;top:25px;width:80px;height:40px;overflow:hidden}
+        #child{width:150px;height:38px;background:rgb(0,255,0)}
+        #front,#back{position:absolute;left:120px;top:25px;width:40px;height:40px}
+        #front{z-index:2;background:rgb(255,0,0)} #back{z-index:1;background:rgb(0,0,255)}
+        #button{position:absolute;left:30px;top:110px;width:110px;height:45px;border:0;appearance:none;background:#345686;color:white}
+        #below{position:absolute;left:30px;top:410px}
+        </style>
+        <div id="clip"><div id="child">CLIPPED CONTENT</div></div>
+        <div id="front"></div><div id="back"></div>
+        <button id="button">ONE</button><div id="below">BELOW</div><script>
+        document.getElementById("button").onclick=()=>document.getElementById("button").textContent="TWO";
+        </script>
+        """;
+
+    private const string LayoutChangedAfterLoad = """
+        <!doctype html>
+        <style>html{width:320px}body{margin:0}#box{width:150px;background:red}</style>
+        <div id="box">BEFORE</div>
+        <script>
+        addEventListener("load", () => {
+            let remaining = 32;
+            const interval = setInterval(() => {
+                document.documentElement.style.width = (280 + --remaining) + "px";
+                if (remaining === 0) {
+                    clearInterval(interval);
+                    document.getElementById("box").textContent = "AFTER";
+                }
+            }, 0);
+        });
+        </script>
+        """;
+
+    internal static void Run(string library)
+    {
+        string root = Directory.GetCurrentDirectory();
+        if (!Directory.Exists(Path.Combine(root, "Base", "res")))
+            throw new DirectoryNotFoundException("Run the smoke test from the Embeetle repository root.");
+        string resources = Path.Combine(root, "Base", "res");
+        library = Path.GetFullPath(library);
+        RunOnWebThread(library, resources, VerifyPaint);
+        RunOnWebThread(library, resources, VerifyNetwork);
+        RunOnWebThread(library, resources, VerifyHostFont);
+        Console.WriteLine("PASS direct SDK shutdown and unload three times in one process");
+    }
+
+    private static void VerifyHostFont(PageRuntime runtime)
+    {
+        string font = Convert.ToBase64String(File.ReadAllBytes(Path.Combine("Base", "res", "fonts", "SerenitySans-Regular.ttf")));
+        nint page = runtime.OpenHtml($$"""
+            <!doctype html><style>#sample{font:bold italic 20px sans-serif}</style>
+            <span id="sample">MMMM</span><div id="width"></div><div id="font"></div>
+            <script>
+            document.getElementById("width").textContent = "HOST_WIDTH_" + Math.round(document.getElementById("sample").getBoundingClientRect().width);
+            const font = Uint8Array.from(atob('{{font}}'), c => c.charCodeAt(0));
+            new FontFace("FileFont", font.buffer).load().catch(() => {
+                document.getElementById("font").textContent = "FONT_FILE_REJECTED";
+            });
+            </script>
+            """);
+        runtime.WaitFor(() => runtime.HasText("HOST_WIDTH_148") && runtime.HasText("FONT_FILE_REJECTED"));
+        runtime.Close(page);
+        Console.WriteLine("PASS host glyph advances drive browser layout and page font files are rejected");
+    }
+
+    private static void VerifyPaint(PageRuntime runtime)
+    {
+        nint page = runtime.OpenHtml(LayoutChangedAfterLoad);
+        runtime.WaitFor(() => runtime.HasText("AFTER"), intervalMs: 5);
+        Require(runtime.Widgets.Keys.All(key => key.StartsWith("paint-", StringComparison.Ordinal)), "Layout update fell back to DOM widgets");
+        runtime.Close(page);
+
+        page = runtime.OpenHtml(Html);
+        runtime.WaitFor(() => runtime.HasText("ONE"));
+        Require(runtime.Widgets.Keys.All(key => key.StartsWith("paint-", StringComparison.Ordinal)), "Paint commands were not used");
+        var (stableId, green) = runtime.Widgets.Single(widget => widget.Value.Background == "rgb(0, 255, 0)");
+        Require(green.Rect == (20, 25, 150, 38), $"Unexpected green rectangle: {green.Rect}");
+        Widget clip = runtime.Widgets[green.Parent];
+        Require(clip.Tag == "paint-clip" && clip.Rect == (20, 25, 80, 40), $"Unexpected clip: {clip}");
+        uint Rank(string color) => runtime.Widgets.Values.Single(widget => widget.Background == color).Rank;
+        Require(Rank("rgb(255, 0, 0)") > Rank("rgb(0, 0, 255)"), "Foreground was ordered behind the background");
+
+        runtime.Pointer(page, 1, 70, 135);
+        runtime.Pointer(page, 2, 70, 135);
+        runtime.WaitFor(() => runtime.HasText("TWO"));
+        Require(runtime.Widgets.ContainsKey(stableId) && runtime.Version > 1, "Click lost the stable paint ID");
+        runtime.Pointer(page, 3, 200, 150, 400);
+        runtime.WaitFor(() => runtime.HasText("BELOW"));
+        Require(!runtime.Widgets.ContainsKey(stableId), "Scrolled-out widget remains visible");
+        runtime.Pointer(page, 3, 200, 150, -400);
+        runtime.WaitFor(() => runtime.Widgets.ContainsKey(stableId));
+        runtime.Close(page);
+
+        page = runtime.OpenHtml("<!doctype html><div style='width:80px;height:80px;background:linear-gradient(red,blue)'>FALLBACK</div>");
+        runtime.WaitFor(() => runtime.HasText("FALLBACK"));
+        Require(runtime.Widgets.Keys.All(key => key.StartsWith("web-", StringComparison.Ordinal)), "Gradient did not use the fallback");
+        runtime.Close(page);
+
+        page = runtime.OpenHtml("""
+            <!doctype html><div id="status">WAITING</div><script>
+            navigator.mediaDevices.enumerateDevices();
+            setTimeout(() => document.getElementById("status").textContent = "ENUMERATION_REQUESTED", 0);
+            </script>
+            """);
+        runtime.WaitFor(() => runtime.HasText("ENUMERATION_REQUESTED"));
+        runtime.Close(page);
+        Console.WriteLine("PASS media enumeration request and page closure without a camera server");
+
+        Console.WriteLine("PASS layout synchronization, recorded order, clip, text delta, scrolling, stable ID and fallback");
+    }
+
+    private static void VerifyNetwork(PageRuntime runtime)
+    {
+        using var server = new NetworkFixture();
+        nint page = runtime.OpenUrl(server.Url);
+        runtime.WaitFor(() => runtime.HasText("NATIVE_FETCH"));
+        runtime.WaitFor(() => runtime.HasText("LOCAL_PORT") && runtime.HasText("SHARED_WORKER_ERROR"));
+        // 网络请求已经发出，但测试仍扣着图片响应。首帧必须独立于该响应先到。
+        Require(server.ImageRequested.Task.Wait(TimeSpan.FromSeconds(10)), "Slow image was not requested");
+        Require(runtime.Widgets.Values.Any(widget => widget.Background == "rgb(0, 255, 0)"), "External CSS did not affect the page");
+        Document document = runtime.ReadDocument(page);
+        Require(document.Status == 200 && document.Length > 0, "Invalid native HTTP status or body size");
+        Require(document.Url == server.Url + "page", "Final URL after redirect did not match");
+        Require(document.Title == "Native network", "Document title did not match");
+
+        ulong version = runtime.Version;
+        server.ReleaseImage.TrySetResult();
+        runtime.WaitFor(() => runtime.Widgets.Values.Any(widget => widget.Tag == "img" && widget.Image.Length > 0));
+        Widget image = runtime.Widgets.Values.First(widget => widget.Tag == "img" && widget.Image.Length > 0);
+        Require(Convert.FromBase64String(image.Image).AsSpan().StartsWith(new byte[] { 0x89, 80, 78, 71, 13, 10, 26, 10 })
+            && runtime.Version > version, "Decoded PNG did not arrive in a newer batch");
+        runtime.Close(page);
+        page = runtime.OpenUrl(server.Url + "cancel");
+        runtime.WaitFor(() => server.CancelRequested.Task.IsCompleted);
+        runtime.Close(page);
+        runtime.WaitFor(() => server.CancelDisconnected.Task.IsCompleted);
+        Require(runtime.Version == 0, "Closed navigation published a frame");
+        Console.WriteLine("PASS native URL, redirect, CSS, scripts, local MessagePort transfer, SharedWorker error, early first frame, decoded image delta and closing a pending request");
+    }
+
+    private static string ReadText(BinaryReader reader, uint length) => Encoding.UTF8.GetString(ReadBytes(reader, length));
+
+    private static byte[] ReadBytes(BinaryReader reader, uint length)
+    {
+        int count = checked((int)length);
+        byte[] bytes = reader.ReadBytes(count);
+        Require(bytes.Length == count, "Truncated paint batch");
+        return bytes;
+    }
+
+    private static void Require(bool condition, string reason)
+    {
+        if (!condition)
+            throw new InvalidDataException(reason);
+    }
+
+    private sealed record Widget(string Tag, string Parent, string Text, string Background, uint Rank,
+        (float X, float Y, float Width, float Height) Rect, string Image);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern nint LoadLibraryExW(string name, nint file, uint flags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint GetModuleHandleW(string name);
+
+    private static void RunOnWebThread(string library, string resources, Action<PageRuntime> verify)
+    {
+        nint handle = OperatingSystem.IsWindows() ? LoadLibraryExW(library, 0, 0x100 | 0x1000) : NativeLibrary.Load(library);
+        Require(handle != 0, $"Could not load the SDK (Windows error {Marshal.GetLastWin32Error()})");
+        bool unloadable = true;
+        ExceptionDispatchInfo? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var runtime = new PageRuntime(handle, resources);
+                unloadable = false;
+                try
+                {
+                    verify(runtime);
+                }
+                finally
+                {
+                    runtime.ShutDown();
+                    unloadable = true;
+                }
+            }
+            catch (Exception exception)
+            {
+                error = ExceptionDispatchInfo.Capture(exception);
+            }
+        }, 8 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+        if (unloadable)
+            NativeLibrary.Free(handle);
+        error?.Throw();
+        if (OperatingSystem.IsWindows())
+            Require(GetModuleHandleW(Path.GetFileName(library)) == 0 && GetModuleHandleW("lagom-web.dll") == 0, "SDK modules remain mapped after unload");
+    }
+
+    private sealed record Document(uint Status, uint Length, string Url, string Title);
+
+    private sealed class PageRuntime
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate uint Abi();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int InitializeWithFont(byte[] resources, uint length, MeasureFont callback, nint context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int MeasureFont(nint context, uint codePoint, float size, uint style, out FontMetrics metrics);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FontMetrics
+        {
+            internal float Advance, Left, Top, Width, Height, Ascent, Descent, LineGap;
+        }
+
+        private static readonly MeasureFont hostFont = Measure;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void BatchCallback(nint context, uint page, ulong baseVersion, ulong version, nint bytes, uint length);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate nint OpenNative(uint page, uint width, uint height, byte[] data, uint length, BatchCallback callback, nint context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate nint OpenResponse(uint page, uint width, uint height, byte[] address, uint addressLength,
+            byte[] mime, uint mimeLength, nint csp, uint cspLength, byte[] html, uint htmlLength, BatchCallback callback, nint context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int PageAction(nint page);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int RuntimeAction();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int SendPointer(nint page, uint type, int x, int y, float dx, float dy);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ReadResponse(nint page, out uint status, out uint length);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void DocumentCallback(nint context, nint url, uint urlLength, nint title, uint titleLength);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ReadParsedDocument(nint page, DocumentCallback callback, nint context);
+
+        private readonly OpenNative openUrl;
+        private readonly OpenResponse openResponse;
+        private readonly PageAction closePage;
+        private readonly RuntimeAction closeAll, tick, shutdown;
+        private readonly SendPointer sendPointer;
+        private readonly ReadResponse readResponse;
+        private readonly ReadParsedDocument readDocument;
+        private readonly BatchCallback captureBatch;
+        private readonly List<(ulong BaseVersion, ulong Version, byte[] Bytes)> pending = new();
+
+        internal readonly Dictionary<string, Widget> Widgets = new();
+        internal ulong Version { get; private set; }
+
+        internal PageRuntime(nint library, string resources)
+        {
+            T Bind<T>(string name) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, "Embeetle_" + name));
+            Require(Bind<Abi>("GetAbiVersion")() == 6, "Unexpected SDK ABI");
+            openUrl = Bind<OpenNative>("CreatePageFromUrl");
+            openResponse = Bind<OpenResponse>("CreatePageFromResponse");
+            closePage = Bind<PageAction>("ClosePage");
+            closeAll = Bind<RuntimeAction>("CloseAllPages");
+            tick = Bind<RuntimeAction>("Tick");
+            shutdown = Bind<RuntimeAction>("Shutdown");
+            sendPointer = Bind<SendPointer>("SendPointer");
+            readResponse = Bind<ReadResponse>("GetHttpResponse");
+            readDocument = Bind<ReadParsedDocument>("GetParsedDocument");
+            captureBatch = CaptureBatch;
+            byte[] directory = Encoding.UTF8.GetBytes(resources);
+            int initialized = Bind<InitializeWithFont>("InitializeWithFont")(directory, (uint)directory.Length, hostFont, 0);
+            Require(initialized == 1, "Could not initialize the SDK");
+        }
+
+        private static int Measure(nint context, uint codePoint, float size, uint style, out FontMetrics metrics)
+        {
+            float advance = codePoint == 'M' && style == 3 ? size * 1.85f : size * .5f;
+            metrics = new FontMetrics { Advance = advance, Width = advance, Top = size * .8f,
+                Height = size, Ascent = size * .8f, Descent = size * .2f };
+            return 1;
+        }
+
+        internal nint OpenHtml(string html)
+        {
+            byte[] address = Encoding.UTF8.GetBytes("https://paint-test.invalid/");
+            byte[] mime = Encoding.UTF8.GetBytes("text/html; charset=utf-8");
+            byte[] text = Encoding.UTF8.GetBytes(html);
+            ResetPage();
+            nint page = openResponse(1, 320, 240, address, (uint)address.Length, mime, (uint)mime.Length,
+                0, 0, text, (uint)text.Length, captureBatch, 0);
+            Require(page != 0, "Could not open HTML");
+            Require(shutdown() == 0, "SDK allowed shutdown with an open page");
+            return page;
+        }
+
+        internal nint OpenUrl(string url)
+        {
+            byte[] address = Encoding.UTF8.GetBytes(url);
+            ResetPage();
+            nint page = openUrl(1, 320, 240, address, (uint)address.Length, captureBatch, 0);
+            Require(page != 0, "Could not open URL");
+            return page;
+        }
+
+        private void ResetPage()
+        {
+            Widgets.Clear();
+            pending.Clear();
+            Version = 0;
+        }
+
+        internal bool HasText(string text) => Widgets.Values.Any(widget => widget.Text == text);
+
+        internal void Close(nint page) => Require(closePage(page) == 1, "Could not close page");
+
+        internal void Pointer(nint page, uint type, int x, int y, float scroll = 0) =>
+            Require(sendPointer(page, type, x, y, 0, scroll) == 1, "Could not send pointer input");
+
+        internal Document ReadDocument(nint page)
+        {
+            Require(readResponse(page, out uint status, out uint length) == 1, "Missing HTTP response");
+            Document? document = null;
+            Require(readDocument(page, (_, url, urlLength, title, titleLength) =>
+            {
+                document = new Document(status, length, Marshal.PtrToStringUTF8(url, checked((int)urlLength))!,
+                    Marshal.PtrToStringUTF8(title, checked((int)titleLength))!);
+            }, 0) == 1 && document != null, "Document metadata was not published");
+            return document!;
+        }
+
+        private void CaptureBatch(nint _, uint page, ulong baseVersion, ulong version, nint bytes, uint length)
+        {
+            byte[] copy = new byte[checked((int)length)];
+            Marshal.Copy(bytes, copy, 0, copy.Length);
+            pending.Add((baseVersion, version, copy));
+        }
+
+        private void Tick()
+        {
+            Require(tick() == 1, "Could not advance the SDK");
+            foreach (var (baseVersion, version, bytes) in pending)
+            {
+                Require((baseVersion == 0 || baseVersion == Version) && version > Version, "Out-of-order paint batch");
+                if (baseVersion == 0)
+                    Widgets.Clear();
+                Version = version;
+                using var nodes = new BinaryReader(new MemoryStream(bytes));
+                uint count = nodes.ReadUInt32();
+                for (uint i = 0; i < count; ++i)
+                {
+                    string[] fields = new string[15];
+                    for (int field = 0; field < fields.Length; ++field)
+                        fields[field] = ReadText(nodes, nodes.ReadUInt16());
+                    string image = ReadText(nodes, nodes.ReadUInt32());
+                    uint rank = nodes.ReadUInt32();
+                    var rect = (nodes.ReadSingle(), nodes.ReadSingle(), nodes.ReadSingle(), nodes.ReadSingle());
+                    nodes.ReadSingle();
+                    Widgets[fields[0]] = new Widget(fields[1], fields[2], fields[3], fields[6], rank, rect, image);
+                }
+                uint removed = nodes.ReadUInt32();
+                for (uint i = 0; i < removed; ++i)
+                    Require(Widgets.Remove(ReadText(nodes, nodes.ReadUInt16())), "Delta removed an unknown widget");
+                Require(nodes.BaseStream.Position == nodes.BaseStream.Length, "Unexpected data after widget batch");
+            }
+            pending.Clear();
+        }
+
+        internal void WaitFor(Func<bool> predicate, int intervalMs = 20)
+        {
+            var wait = Stopwatch.StartNew();
+            while (wait.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Tick();
+                if (predicate())
+                    return;
+                Thread.Sleep(intervalMs);
+            }
+            throw new InvalidDataException($"Timed out at paint version {Version}: {string.Join(", ", Widgets.Values.Select(w => w.Text).Where(text => text.Length != 0))}");
+        }
+
+        internal void ShutDown()
+        {
+            Require(closeAll() == 1 && shutdown() == 1, "Could not safely shut down the SDK");
+        }
+    }
+
+    private sealed class NetworkFixture : IDisposable
+    {
+        private const int MessageSize = 640 * 1024;
+        private static readonly string Message = "NATIVE_FETCH" + new string('x', MessageSize - "NATIVE_FETCH".Length - 4) + "DONE";
+        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource cancellation = new();
+        private readonly Task accept;
+        private readonly List<Task> connections = new();
+        internal readonly TaskCompletionSource ImageRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource ReleaseImage = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource CancelRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource CancelDisconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly string Url;
+
+        internal NetworkFixture()
+        {
+            listener.Start();
+            Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/";
+            accept = Accept();
+        }
+
+        private async Task Accept()
+        {
+            while (true)
+            {
+                TcpClient client = await listener.AcceptTcpClientAsync(cancellation.Token);
+                connections.Add(Respond(client));
+            }
+        }
+
+        private async Task Respond(TcpClient client)
+        {
+            using (client)
+            {
+                NetworkStream stream = client.GetStream();
+                using var request = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                string? line = await request.ReadLineAsync(cancellation.Token);
+                string[]? fields = line?.Split(' ');
+                if (fields is not ["GET", _, _])
+                    return;
+                while (await request.ReadLineAsync(cancellation.Token) is { Length: > 0 }) { }
+                string path = fields[1];
+                if (path == "/cancel")
+                {
+                    CancelRequested.TrySetResult();
+                    try
+                    {
+                        if (await request.ReadAsync(new char[1], cancellation.Token) == 0)
+                            CancelDisconnected.TrySetResult();
+                    }
+                    catch (IOException)
+                    {
+                        CancelDisconnected.TrySetResult();
+                    }
+                    return;
+                }
+                if (path == "/slow-image")
+                {
+                    ImageRequested.TrySetResult();
+                    await ReleaseImage.Task.WaitAsync(cancellation.Token);
+                    var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP8AAP8FAAH/+lyI0QAAAABJRU5ErkJggg==");
+                    await WriteResponse("200 OK", "image/png", png);
+                    return;
+                }
+
+                var (status, mime, body, headers) = path switch
+                {
+                    "/" => ("302 Found", "text/plain", "", "Location: /page\r\n"),
+                    "/page" => ("200 OK", "text/html; charset=utf-8", """
+                        <!doctype html><title>Native network</title>
+                        <link rel="stylesheet" href="/style.css"><div id="box">BEFORE</div><img src="/slow-image" width="32" height="32">
+                        <div id="port"></div><div id="shared"></div>
+                        <script src="/interaction.js"></script>
+                        """, "Content-Security-Policy: script-src 'self'; connect-src 'self'\r\n"),
+                    "/style.css" => ("200 OK", "text/css", "body{margin:0}#box{background:rgb(0,255,0);width:100px;height:40px}", ""),
+                    "/interaction.js" => ("200 OK", "application/javascript", $$"""
+                        fetch('/message').then(r => r.text()).then(body => {
+                            if (body.length === {{MessageSize}} && body.endsWith('DONE'))
+                                document.querySelector('#box').textContent = body.slice(0, 12);
+                        });
+                        const local = new MessageChannel();
+                        const transferred = new MessageChannel();
+                        transferred.port1.onmessage = event => document.querySelector('#port').textContent = event.data;
+                        local.port1.onmessage = event => event.ports[0].postMessage('LOCAL_PORT');
+                        local.port2.postMessage(null, [transferred.port2]);
+                        const worker = new SharedWorker('/shared.js');
+                        worker.onerror = () => document.querySelector('#shared').textContent = 'SHARED_WORKER_ERROR';
+                        """, ""),
+                    "/message" => ("200 OK", "text/plain", Message, ""),
+                    _ => ("404 Not Found", "text/plain", "", ""),
+                };
+                await WriteResponse(status, mime, Encoding.UTF8.GetBytes(body), headers);
+
+                async Task WriteResponse(string status, string mime, byte[] body, string headers = "")
+                {
+                    string head = $"HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n{headers}\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(head), cancellation.Token);
+                    await stream.WriteAsync(body, cancellation.Token);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            cancellation.Cancel();
+            try
+            {
+                accept.GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                listener.Stop();
+            }
+            try
+            {
+                Task.WhenAll(connections).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) { }
+            cancellation.Dispose();
+        }
+    }
+}

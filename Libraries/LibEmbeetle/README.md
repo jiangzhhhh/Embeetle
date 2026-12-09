@@ -1,21 +1,29 @@
 # Embeetle 原生 SDK
 
-Windows x64 构建使用 Visual Studio x64 Developer PowerShell、clang-cl、CMake 3.30 或更新版本、Ninja、pkg-config 和仓库指定的 Rust 工具链。首次构建先为仓库的 Release 配置准备 vcpkg，再运行构建脚本。
+桌面 SDK 由 Embeetle 动态库及相邻依赖组成。宿主把 URL 交给 `Embeetle_CreatePageFromUrl`，LibWeb 通过注入的进程内 `EmbeetleNet` 加载主文档和子资源。SDK 构建保留 Web 数据编解码，排除浏览器的跨进程传输实现。
+
+ABI 6 通过 `Embeetle_InitializeWithFont` 注册宿主的字形和行度量回调。回调可在 Web 和布局线程上执行。Unity 实现在主线程读取 `Font` 的度量，uGUI 使用相同的字体绘制。SDK 禁用网页字体文件的加载和 TTF、WOFF、WOFF2 文件解析。
+
+要换库，先在 Web 执行线程关闭所有页面，再调用 `Embeetle_Shutdown`。返回 `1` 后，宿主结束并等待 Web 线程，再卸载动态库。
+
+使用已构建的 SDK 和运行 Embeetle 的 .NET 回归不需要安装 Python。从源码构建 SDK 时，Ladybird 上游的 CSS、IPC 和 Web 绑定生成器仍需要 Python 3。
+
+先在 `Build/vcpkg-release` 准备并 bootstrap vcpkg，或为脚本指定已有的 vcpkg 目录。仓库在 `vcpkg.json` 中固定依赖版本。
+
+Windows x64 构建使用 Visual Studio x64 Developer PowerShell、clang-cl、CMake 3.30 或更新版本、Ninja、pkg-config 和仓库指定的 Rust 工具链。
 
 ```powershell
-python Meta/ladybird.py vcpkg --preset Release
 ./Libraries/LibEmbeetle/BuildWindows.ps1
 ```
 
-可用 `-CMake`、`-PkgConfig` 和 `-VcpkgRoot` 指定本机工具路径。SDK 构建沿用上游锁定的 vcpkg 依赖版本，省去 Qt 和 ANGLE。构建成功后 `Embeetle.dll` 和运行时 DLL 位于 `Build/embeetle-windows/bin`。
+可用 `-CMake`、`-PkgConfig` 和 `-VcpkgRoot` 指定本机工具路径。SDK 构建沿用上游锁定的 vcpkg 依赖版本，省去 Qt 和 ANGLE。构建成功后 `Embeetle.dll` 和运行时依赖位于 `Build/embeetle-windows/sdk`。
 
 macOS 使用 [Ladybird 的 macOS 工具链](../../Documentation/BuildInstructionsLadybird.md#macos)。在仓库根目录执行以下命令。
 
 ```sh
-python3 Meta/ladybird.py vcpkg --preset Release
-python3 Libraries/LibEmbeetle/BuildMacOS.py
+cmake -P Libraries/LibEmbeetle/BuildMacOS.cmake
 ```
 
-入口 `libEmbeetle.dylib` 和依赖位于 `Build/embeetle-macos/sdk`。脚本沿用 Release 预设的本机架构，重写包内依赖路径并重新签名。这个目录可以整体交给 Unity 的 DLL Loader。
+入口 `libEmbeetle.dylib` 和依赖位于 `Build/embeetle-macos/sdk`。用 `cmake -DVCPKG_ROOT=/path/to/vcpkg -P Libraries/LibEmbeetle/BuildMacOS.cmake` 可指定 vcpkg。脚本沿用 Release 预设的本机架构，重写包内依赖路径并重新签名。这个目录可以整体交给 Unity 的 DLL Loader。
 
 C ABI 由 [Embeetle.h](Embeetle.h) 定义。Unity 通过独立加载器进程读取 ABI 版本并调用 LibWeb。 [Unity 绑定](../../Adapters/Unity/Assets/Embeetle/EmbeetleNative.cs)

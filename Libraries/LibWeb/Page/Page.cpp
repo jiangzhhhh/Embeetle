@@ -3214,6 +3214,19 @@ void PageClient::request_navigation_start(HTML::LocalNavigable&, NavigationTarge
     VERIFY_NOT_REACHED();
 }
 
+void PageClient::request_post_message_to_remote_navigable(HTML::RemoteNavigable&, HTML::PostedMessageDescriptor)
+{
+    VERIFY_NOT_REACHED();
+}
+
+void PageClient::page_did_post_message_to_service_worker(ServiceWorker::ServiceWorkerClientSnapshot, ServiceWorker::ServiceWorkerId, HTML::SerializedTransferRecord)
+{
+}
+
+void PageClient::page_did_post_message_to_service_worker_client(String, HTML::SerializedTransferRecord)
+{
+}
+
 void PageClient::changing_navigable_history_job_reached_population(HTML::CrossProcessId, HTML::CrossProcessId, HTML::NavigationSourceSnapshot)
 {
     VERIFY_NOT_REACHED();

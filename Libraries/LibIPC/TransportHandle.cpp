@@ -11,10 +11,12 @@
 #include <LibIPC/Transport.h>
 #include <LibIPC/TransportHandle.h>
 
-#if defined(AK_OS_WINDOWS)
-#    include <LibIPC/HandleBroker.h>
-#else
-#    include <sys/socket.h>
+#if !defined(LADYBIRD_EMBEDDED_ONLY)
+#    if defined(AK_OS_WINDOWS)
+#        include <LibIPC/HandleBroker.h>
+#    else
+#        include <sys/socket.h>
+#    endif
 #endif
 
 namespace IPC {
@@ -57,13 +59,20 @@ TransportHandle::TransportHandle(Core::MachPort receive_right, Core::MachPort se
 
 ErrorOr<NonnullOwnPtr<Transport>> TransportHandle::create_transport() const
 {
+#if defined(LADYBIRD_EMBEDDED_ONLY)
+    return Error::from_errno(ENOTSUP);
+#else
     VERIFY(MACH_PORT_VALID(m_receive_right.port()));
     VERIFY(m_send_right.port() != MACH_PORT_NULL);
     return Transport::create(move(m_receive_right), move(m_send_right));
+#endif
 }
 
 ErrorOr<TransportHandlePair> TransportHandle::create_pair()
 {
+#if defined(LADYBIRD_EMBEDDED_ONLY)
+    return Error::from_errno(ENOTSUP);
+#else
     auto port_a_receive_right = TRY(Core::MachPort::create_with_right(Core::MachPort::PortRight::Receive));
     auto port_a_send_right = TRY(port_a_receive_right.insert_right(Core::MachPort::MessageRight::MakeSend));
     auto port_b_receive_right = TRY(Core::MachPort::create_with_right(Core::MachPort::PortRight::Receive));
@@ -77,6 +86,7 @@ ErrorOr<TransportHandlePair> TransportHandle::create_pair()
         TransportHandle { move(port_a_receive_right), move(port_b_send_right) },
         TransportHandle { move(port_b_receive_right), move(port_a_send_right) },
     };
+#endif
 }
 
 template<>
@@ -134,7 +144,9 @@ TransportHandle::TransportHandle(File file, ByteBuffer unprocessed_bytes, Vector
 
 ErrorOr<NonnullOwnPtr<Transport>> TransportHandle::create_transport() const
 {
-#    if defined(AK_OS_WINDOWS)
+#    if defined(LADYBIRD_EMBEDDED_ONLY)
+    return Error::from_errno(ENOTSUP);
+#    elif defined(AK_OS_WINDOWS)
     auto attachment = m_file.take_attachment();
     if (attachment.is_socket())
         return Transport::adopt_socket(attachment.release_socket(), move(m_unprocessed_bytes), move(m_unprocessed_attachments));
@@ -148,7 +160,9 @@ ErrorOr<NonnullOwnPtr<Transport>> TransportHandle::create_transport() const
 
 ErrorOr<TransportHandlePair> TransportHandle::create_pair()
 {
-#    if defined(AK_OS_WINDOWS)
+#    if defined(LADYBIRD_EMBEDDED_ONLY)
+    return Error::from_errno(ENOTSUP);
+#    elif defined(AK_OS_WINDOWS)
     // NB: A pipe has a name while it is made, which a process in a sandbox may not give anything, so the broker makes it.
     auto ends = TRY(HandleBroker::the().make_pipe(HandleBroker::Pipe::Duplex));
     return TransportHandlePair { TransportHandle { File::adopt_handle(move(ends[0])) }, TransportHandle { File::adopt_handle(move(ends[1])) } };

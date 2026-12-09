@@ -69,6 +69,14 @@ FontPixelMetrics Font::compute_pixel_metrics() const
     metrics.ascent = font_units_to_pixels(vertical_metrics.ascender + hb_ot_metrics_get_variation(m_harfbuzz_font, HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER));
     metrics.descent = -font_units_to_pixels(vertical_metrics.descender + hb_ot_metrics_get_variation(m_harfbuzz_font, HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER));
     metrics.line_gap = max(0.0f, font_units_to_pixels(vertical_metrics.line_gap + hb_ot_metrics_get_variation(m_harfbuzz_font, HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP)));
+    if (m_uses_host_metrics) {
+        hb_font_extents_t extents {};
+        if (hb_font_get_h_extents(m_harfbuzz_font, &extents)) {
+            metrics.ascent = static_cast<float>(extents.ascender) / text_shaping_resolution;
+            metrics.descent = -static_cast<float>(extents.descender) / text_shaping_resolution;
+            metrics.line_gap = static_cast<float>(extents.line_gap) / text_shaping_resolution;
+        }
+    }
 
 #ifdef AK_OS_LINUX
     if (m_typeface->system_font_identifier().has_value()) {
@@ -397,7 +405,7 @@ static int scale_for_harfbuzz(float pixel_size)
     return static_cast<int>(scaled_pixel_size);
 }
 
-hb_font_t* Font::create_harfbuzz_font() const
+hb_font_t* Font::create_harfbuzz_font()
 {
     auto* font = hb_font_create(typeface().harfbuzz_typeface());
     auto harfbuzz_scale = scale_for_harfbuzz(pixel_size());
@@ -419,6 +427,7 @@ hb_font_t* Font::create_harfbuzz_font() const
     // NB: HarfBuzz slants the glyph outlines and extents it reports, so that text is measured as it's drawn.
     if (m_synthesis.oblique_angle != 0)
         hb_font_set_synthetic_slant(font, AK::tan(AK::to_radians(m_synthesis.oblique_angle)));
+    m_uses_host_metrics = m_typeface->configure_host_font(font, pixel_size());
     hb_font_make_immutable(font);
     return font;
 }

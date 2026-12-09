@@ -71,6 +71,7 @@ ReadonlyBytes Typeface::FontDataBacking::bytes() const
         [](NonnullOwnPtr<Core::MappedFile> const& mapped_file) { return mapped_file->bytes(); });
 }
 
+#ifndef LADYBIRD_EMBEDDED_ONLY
 // https://learn.microsoft.com/en-us/typography/opentype/spec/fvar#instancerecord
 // The number of named instances that the upper 16 bits of a face index can select. If no instance of a face has the
 // default coordinates, FreeType adds an instance with them after the others. It gives a face with only CFF outlines
@@ -121,11 +122,16 @@ static ErrorOr<void> validate_face(ReadonlyBytes bytes, u32 ttc_index)
         return Error::from_string_literal("Font face has no such named instance");
     return {};
 }
+#endif
 
-ErrorOr<NonnullRefPtr<Typeface>> Typeface::try_load_from_font_data(NonnullRefPtr<FontDataBacking> font_data, u32 ttc_index)
+ErrorOr<NonnullRefPtr<Typeface>> Typeface::try_load_from_font_data([[maybe_unused]] NonnullRefPtr<FontDataBacking> font_data, [[maybe_unused]] u32 ttc_index)
 {
+#ifdef LADYBIRD_EMBEDDED_ONLY
+    return Error::from_string_literal("The embedded SDK does not load font files");
+#else
     TRY(validate_face(font_data->bytes(), ttc_index));
     return adopt_ref(*new Typeface(move(font_data), ttc_index));
+#endif
 }
 
 ErrorOr<NonnullRefPtr<Typeface>> Typeface::try_load_from_mapped_file(NonnullOwnPtr<Core::MappedFile> mapped_file, u32 ttc_index)
@@ -165,6 +171,12 @@ Typeface::Typeface(NonnullRefPtr<FontDataBacking> font_data, u32 ttc_index)
 {
     m_font_data = move(font_data);
     m_ttc_index = ttc_index;
+}
+
+Typeface::Typeface(FaceDescription description)
+    : Typeface()
+{
+    m_description = move(description);
 }
 
 Typeface::~Typeface()
@@ -259,7 +271,8 @@ u16 Typeface::units_per_em() const
 FaceDescription const& Typeface::description() const
 {
     call_once(m_description_once, [&] {
-        m_description = FaceDescription::read(harfbuzz_typeface());
+        if (!m_description.has_value())
+            m_description = FaceDescription::read(harfbuzz_typeface());
     });
     return *m_description;
 }

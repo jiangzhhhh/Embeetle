@@ -15,4 +15,4 @@ set(GENERATED_SOURCES
 )
 
 ladybird_lib(LibMediaClient mediaclient)
-target_link_libraries(LibMediaClient PRIVATE LibCore LibGfx LibIPC LibMedia)
+target_link_libraries(LibMediaClient PRIVATE LibCore LibGfx ${LADYBIRD_WEB_PROTOCOL_TARGET} LibMedia)

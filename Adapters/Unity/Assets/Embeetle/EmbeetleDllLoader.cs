@@ -8,127 +8,104 @@ using UnityEngine;
 namespace Embeetle.Unity
 {
     [InitializeOnLoad]
-    internal static class EmbeetleDllLoader
+    public static class EmbeetleDllLoader
     {
-        private const string LoadMenu = "Embeetle/DLL Loader/Load Build";
-        private const string ChooseMenu = "Embeetle/DLL Loader/Load From File...";
-        private const string ReloadMenu = "Embeetle/DLL Loader/Reload";
-        private const string UnloadMenu = "Embeetle/DLL Loader/Unload";
-        private static EmbeetleDllWorker worker;
-        private static (EmbeetleWindow Window, string Url)[] suspendedWindows;
+        private static EmbeetleEditorLibrary library;
 
-        internal static EmbeetleDllWorker ActiveWorker => worker?.IsRunning == true ? worker : null;
-        internal static EmbeetleDllWorker Worker => ActiveWorker ??
-            throw new InvalidOperationException("请先通过 Embeetle/DLL Loader 加载 DLL。");
+        public static string SelectedLibraryPath => library?.Path;
+        public static uint? LoadedAbiVersion => EmbeetleNativeRuntime.IsInitialized ? library?.AbiVersion : null;
+        public static string LastError { get; private set; }
+        public static bool HasOpenPages => EmbeetlePageSession.HasOpenPages;
 
         static EmbeetleDllLoader()
         {
-            AssemblyReloadEvents.beforeAssemblyReload += StopWorker;
-            EditorApplication.quitting += StopWorker;
+            AssemblyReloadEvents.beforeAssemblyReload += StopRuntime;
+            EditorApplication.quitting += StopRuntime;
             EditorApplication.playModeStateChanged += state =>
             {
                 if (state == PlayModeStateChange.ExitingPlayMode)
-                    StopWorker();
+                    StopRuntime();
             };
         }
 
-        [MenuItem(LoadMenu, false, 20)]
-        private static void LoadBuild() => TryLoad(EmbeetleNative.RepositoryPath(EmbeetleDllWorker.DefaultLibrary));
-
-        [MenuItem(ChooseMenu, false, 21)]
-        private static void ChooseDll()
+        public static void LoadDefault()
         {
-            string directory = Path.GetDirectoryName(worker?.DllPath ??
-                EmbeetleNative.RepositoryPath(EmbeetleDllWorker.DefaultLibrary));
-            string path = EditorUtility.OpenFilePanel("选择 Embeetle 动态库", directory, EmbeetleDllWorker.LibraryExtension);
+            string path = Path.Combine(Application.dataPath, EmbeetleEditorLibrary.ProjectLibrary);
+            if (File.Exists(path))
+                TryLoad(path);
+            else
+                LoadBuild();
+        }
+
+        public static void LoadBuild() => TryLoad(EmbeetleNative.RepositoryPath(EmbeetleEditorLibrary.BuildLibrary));
+
+        public static void LoadFromFile()
+        {
+            if (!EditorApplication.isPlaying || library != null)
+                return;
+            string directory = Path.GetDirectoryName(EmbeetleNative.RepositoryPath(EmbeetleEditorLibrary.BuildLibrary));
+            if (!Directory.Exists(directory))
+                directory = Path.GetDirectoryName(Path.Combine(Application.dataPath, EmbeetleEditorLibrary.ProjectLibrary));
+            string path = EditorUtility.OpenFilePanel("选择 Embeetle 动态库", directory, EmbeetleEditorLibrary.Extension);
             if (!string.IsNullOrEmpty(path))
                 TryLoad(path);
         }
 
-        [MenuItem(ReloadMenu, false, 22)]
-        private static void Reload() => TryLoad(worker.DllPath);
-
-        [MenuItem(UnloadMenu, false, 23)]
-        private static void Unload()
+        public static void Unload()
         {
+            if (!EditorApplication.isPlaying || library == null)
+                return;
+            if (HasOpenPages)
+            {
+                LastError = "请先关闭所有 Embeetle 页面，再卸载动态库。";
+                return;
+            }
             try
             {
-                suspendedWindows = CloseWindows(false);
-                StopWorker(false);
+                StopRuntime();
                 Debug.Log("Embeetle DLL 已卸载。");
             }
             catch (Exception error)
             {
+                LastError = error.Message;
                 Debug.LogException(error);
             }
         }
-
-        [MenuItem(LoadMenu, true)]
-        [MenuItem(ChooseMenu, true)]
-        private static bool ValidateLoad() => EditorApplication.isPlaying;
-
-        [MenuItem(ReloadMenu, true)]
-        [MenuItem(UnloadMenu, true)]
-        private static bool ValidateReload() => ValidateLoad() && worker != null;
 
         private static void TryLoad(string path)
         {
-            EmbeetleDllWorker replacement = null;
+            if (!EditorApplication.isPlaying)
+                return;
+            if (library != null)
+            {
+                LastError = "请先卸载当前的 Embeetle 动态库。";
+                return;
+            }
+            LastError = null;
             try
             {
-                replacement = new EmbeetleDllWorker(path);
-                var windows = suspendedWindows ?? CloseWindows(worker == null || ActiveWorker == null);
-                StopWorker(false);
-                worker = replacement;
-                replacement = null;
-                suspendedWindows = null;
-                Debug.Log($"Embeetle DLL 已加载，ABI {worker.AbiVersion}，进程 {worker.ProcessId}，{worker.DllPath}");
-                foreach (var entry in windows)
-                {
-                    if (entry.Window != null && entry.Window.isActiveAndEnabled)
-                        entry.Window.Open(entry.Url);
-                }
+                library = new EmbeetleEditorLibrary(path);
             }
             catch (Exception error)
             {
+                LastError = error.Message;
                 Debug.LogException(error);
             }
-            finally
-            {
-                replacement?.Dispose();
-            }
-        }
-
-        private static (EmbeetleWindow Window, string Url)[] CloseWindows(bool openOnStart)
-        {
-            var windows = UnityEngine.Object.FindObjectsOfType<EmbeetleWindow>()
-                .Where(window => window.IsOpen || window.IsLoading || (openOnStart && window.OpenOnStart))
-                .Select(window => (Window: window, Url: window.Url ?? window.InitialUrl)).ToArray();
-            foreach (var entry in windows)
-            {
-                if (entry.Window.IsOpen || entry.Window.IsLoading)
-                    entry.Window.Close();
-            }
-            return windows;
-        }
-
-        private static void StopWorker() => StopWorker(true);
-
-        private static void StopWorker(bool clearWindows)
-        {
-            if (clearWindows)
-                suspendedWindows = null;
-            if (worker == null)
+            if (library == null)
                 return;
-            try
-            {
-                EmbeetlePageSession.CloseAll();
-            }
-            finally
-            {
-                worker.Dispose();
-                worker = null;
-            }
+            Debug.Log($"Embeetle DLL 已在 Editor 进程加载，ABI {library.AbiVersion}，{library.Path}");
+            foreach (var window in UnityEngine.Object.FindObjectsOfType<EmbeetleWindow>().Where(window => window.OpenOnStart && window.isActiveAndEnabled))
+                window.Open(window.InitialUrl);
+        }
+
+        private static void StopRuntime()
+        {
+            LastError = null;
+            if (library == null)
+                return;
+            EmbeetlePageSession.CloseAll();
+            library.Dispose();
+            library = null;
         }
     }
 }

@@ -7,6 +7,7 @@
 #include <LibGfx/Font/WOFF/Loader.h>
 #include <LibGfx/Font/WOFF2/Loader.h>
 #include <LibWeb/CSS/FontLoading.h>
+#include <LibWeb/Platform/FontPlugin.h>
 #include <LibWeb/Platform/ThreadPoolWork.h>
 
 namespace Web::CSS {
@@ -23,7 +24,7 @@ static u32 font_signature(ByteBuffer const& data)
 
 bool requires_off_thread_vector_font_preparation(ByteBuffer const& data)
 {
-    return font_signature(data) == woff2_signature;
+    return Platform::FontPlugin::the().allows_font_file_loading() && font_signature(data) == woff2_signature;
 }
 
 // https://drafts.csswg.org/css-fonts-4/#fetch-a-font
@@ -31,6 +32,8 @@ bool requires_off_thread_vector_font_preparation(ByteBuffer const& data)
 // NB: The type is the one the data has, whatever the response's Content-Type says.
 ErrorOr<NonnullRefPtr<Gfx::Typeface const>> try_load_vector_font(ByteBuffer const& data)
 {
+    if (!Platform::FontPlugin::the().allows_font_file_loading())
+        return Error::from_string_literal("Font files are disabled by the host");
     switch (font_signature(data)) {
     case woff_signature:
         return WOFF::try_load_from_bytes(data);

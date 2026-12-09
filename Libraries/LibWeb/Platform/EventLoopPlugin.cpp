@@ -26,6 +26,11 @@ void EventLoopPlugin::install(EventLoopPlugin& plugin)
     s_the = &plugin;
 }
 
+void EventLoopPlugin::shut_down()
+{
+    delete exchange(s_the, nullptr);
+}
+
 EventLoopPlugin::~EventLoopPlugin() = default;
 
 void EventLoopPlugin::spin_until(GC::Root<GC::Function<bool()>> goal_condition)

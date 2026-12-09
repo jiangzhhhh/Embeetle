@@ -117,7 +117,7 @@ pub unsafe extern "C" fn ipc_transport_create_from_handle(
     read_notification_pipe: *mut c_void,
     unprocessed_bytes: ak::Span<'_, u8>,
 ) -> *mut RustTransport {
-    use crate::transport_windows::{DescriptorKind, OwnedDescriptor, PipeHandle};
+    use crate::windows_descriptor::{DescriptorKind, OwnedDescriptor, PipeHandle};
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
     let Some(kind) = DescriptorKind::from_raw(handle_kind) else {
@@ -413,7 +413,7 @@ pub struct RustBlockingChannel(crate::transport_windows::BlockingChannel);
 #[cfg(windows)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ipc_blocking_channel_create(handle: *mut c_void) -> *mut RustBlockingChannel {
-    use crate::transport_windows::OwnedDescriptor;
+    use crate::windows_descriptor::OwnedDescriptor;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     let descriptor = OwnedDescriptor::from_overlapped_handle(unsafe { OwnedHandle::from_raw_handle(handle) });
     match crate::transport_windows::BlockingChannel::new(descriptor) {

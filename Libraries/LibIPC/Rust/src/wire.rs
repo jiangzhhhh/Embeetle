@@ -11,7 +11,7 @@
 //! go beside the bytes, as attachments, in the order they are encoded.
 
 #[cfg(windows)]
-use crate::transport_windows::OwnedDescriptor;
+use crate::windows_descriptor::OwnedDescriptor;
 use std::collections::VecDeque;
 #[cfg(unix)]
 use std::os::fd::OwnedFd as OwnedDescriptor;

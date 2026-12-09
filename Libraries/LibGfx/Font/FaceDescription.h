@@ -37,6 +37,14 @@ struct FaceVerticalMetrics {
 class FaceDescription {
 public:
     static FaceDescription read(hb_face_t*);
+    static FaceDescription for_host_font(Utf16FlyString family, FaceStyle style)
+    {
+        FaceDescription description;
+        description.m_family = move(family);
+        description.m_declared_style = style;
+        description.m_style = style;
+        return description;
+    }
 
     Utf16FlyString const& family() const { return m_family; }
     FaceStyle style() const { return m_style; }

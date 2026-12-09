@@ -15,6 +15,17 @@ mod rust_demangle;
 #[path = "../../../RustPanic.rs"]
 mod rust_panic;
 
+static EMBEDDED_RUNTIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_gc_set_embedded_runtime() {
+    EMBEDDED_RUNTIME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn is_embedded_runtime() -> bool {
+    EMBEDDED_RUNTIME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 mod allocator;
 mod bitmap;
 mod block;

@@ -17,15 +17,20 @@ ErrorOr<NonnullRefPtr<Gfx::Typeface>> try_load_from_resource(Core::Resource cons
     return try_load_from_bytes(resource.data(), index);
 }
 
+#ifndef LADYBIRD_EMBEDDED_ONLY
 static u8* allocate_sfnt(void* context, size_t size)
 {
     auto& sfnt = *static_cast<ErrorOr<Core::AnonymousBuffer>*>(context);
     sfnt = Core::AnonymousBuffer::create_with_size(size);
     return sfnt.is_error() ? nullptr : sfnt.value().data<u8>();
 }
+#endif
 
-ErrorOr<NonnullRefPtr<Gfx::Typeface>> try_load_from_bytes(ReadonlyBytes bytes, unsigned index)
+ErrorOr<NonnullRefPtr<Gfx::Typeface>> try_load_from_bytes([[maybe_unused]] ReadonlyBytes bytes, [[maybe_unused]] unsigned index)
 {
+#ifdef LADYBIRD_EMBEDDED_ONLY
+    return Error::from_string_literal("The embedded SDK does not load font files");
+#else
     ErrorOr<Core::AnonymousBuffer> sfnt = Core::AnonymousBuffer {};
     size_t error_length = 0;
     if (auto const* error = Gfx::FFI::woff_rust_decode(bytes.data(), bytes.size(), &sfnt, allocate_sfnt, &error_length)) {
@@ -34,6 +39,7 @@ ErrorOr<NonnullRefPtr<Gfx::Typeface>> try_load_from_bytes(ReadonlyBytes bytes, u
         return Error::from_string_view(StringView { error, error_length });
     }
     return Gfx::Typeface::try_load_from_anonymous_buffer(sfnt.release_value(), index);
+#endif
 }
 
 }

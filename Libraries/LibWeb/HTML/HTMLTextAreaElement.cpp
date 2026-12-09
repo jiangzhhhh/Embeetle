@@ -23,6 +23,7 @@
 #include <LibWeb/Editing/EditingHistory.h>
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/Numbers.h>
+#include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Layout/LayoutRustBridge.h>
@@ -302,7 +303,8 @@ void HTMLTextAreaElement::create_shadow_tree_if_needed()
 
     auto element = MUST(DOM::create_element(document(), HTML::TagNames::div, Namespace::HTML));
     {
-        static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+        static u8 cache_key;
+        auto& style = surrounding_agent().cached_form_control_style(&cache_key);
         if (!style) {
             style = CSS::CSSStyleProperties::create({}, {});
             // NB: unicode-bidi is not inherited, but the paragraphs of the text take the textarea's, which is plaintext with
@@ -315,7 +317,8 @@ void HTMLTextAreaElement::create_shadow_tree_if_needed()
 
     m_inner_text_element = MUST(DOM::create_element(document(), HTML::TagNames::div, Namespace::HTML));
     {
-        static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+        static u8 cache_key;
+        auto& style = surrounding_agent().cached_form_control_style(&cache_key);
         if (!style) {
             style = CSS::CSSStyleProperties::create({}, {});
             style->set_declarations_from_text(u"width: 100%; unicode-bidi: inherit;"sv);
@@ -365,7 +368,8 @@ void HTMLTextAreaElement::handle_maxlength_attribute()
 
 static GC::Ref<CSS::CSSStyleProperties> placeholder_style_when_visible()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text(uR"~~~(
@@ -382,7 +386,8 @@ static GC::Ref<CSS::CSSStyleProperties> placeholder_style_when_visible()
 
 static GC::Ref<CSS::CSSStyleProperties> placeholder_style_when_hidden()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text(u"display: none;"sv);

@@ -5,6 +5,7 @@
  */
 
 #include <LibWeb/Bindings/WrapperWorld.h>
+#include <LibWeb/CSS/CSSStyleProperties.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -24,6 +25,11 @@ Bindings::WrapperWorld const& Agent::main_world() const
 }
 
 Agent::~Agent() = default;
+
+GC::Root<CSS::CSSStyleProperties>& Agent::cached_form_control_style(void const* key)
+{
+    return m_form_control_styles.ensure(key);
+}
 
 NonnullRefPtr<ScriptAbortHandle> Agent::script_abort_handle()
 {

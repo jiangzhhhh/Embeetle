@@ -53,6 +53,7 @@
 #include <LibWeb/HTML/HTMLOptionElement.h>
 #include <LibWeb/HTML/Numbers.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
+#include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/SharedResourceRequest.h>
 #include <LibWeb/HTML/Window.h>
@@ -922,7 +923,8 @@ void HTMLInputElement::commit_pending_changes()
 
 static GC::Ref<CSS::CSSStyleProperties> stepper_button_style_when_visible()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text(R"~~~(
@@ -943,7 +945,8 @@ static GC::Ref<CSS::CSSStyleProperties> stepper_button_style_when_visible()
 
 static GC::Ref<CSS::CSSStyleProperties> stepper_button_style_when_hidden()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text(R"~~~(
@@ -955,7 +958,8 @@ static GC::Ref<CSS::CSSStyleProperties> stepper_button_style_when_hidden()
 
 static GC::Ref<CSS::CSSStyleProperties> placeholder_style_when_visible()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text(R"~~~(
@@ -975,7 +979,8 @@ static GC::Ref<CSS::CSSStyleProperties> placeholder_style_when_visible()
 
 static GC::Ref<CSS::CSSStyleProperties> hidden_text_input_decoration_style()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text("display: none;"sv);
@@ -1234,7 +1239,8 @@ void HTMLInputElement::create_text_input_shadow_tree()
 
     auto element = MUST(DOM::create_element(document(), HTML::TagNames::div, Namespace::HTML));
     {
-        static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+        static u8 cache_key;
+        auto& style = surrounding_agent().cached_form_control_style(&cache_key);
         if (!style) {
             style = CSS::CSSStyleProperties::create({}, {});
             style->set_declarations_from_text(R"~~~(
@@ -1255,7 +1261,8 @@ void HTMLInputElement::create_text_input_shadow_tree()
     if (type_state() == TypeAttributeState::Number || has_date_picker()) {
         text_container = MUST(DOM::create_element(document(), HTML::TagNames::div, Namespace::HTML));
         {
-            static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+            static u8 cache_key;
+            auto& style = surrounding_agent().cached_form_control_style(&cache_key);
             if (!style) {
                 style = CSS::CSSStyleProperties::create({}, {});
                 style->set_declarations_from_text(uR"~~~(
@@ -1289,7 +1296,8 @@ void HTMLInputElement::create_text_input_shadow_tree()
     if (!has_date_picker()) {
         text_input_parts.inner_text_element = MUST(DOM::create_element(document(), HTML::TagNames::div, Namespace::HTML));
         {
-            static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+            static u8 cache_key;
+            auto& style = surrounding_agent().cached_form_control_style(&cache_key);
             if (!style) {
                 style = CSS::CSSStyleProperties::create({}, {});
                 style->set_declarations_from_text(R"~~~(

@@ -38,12 +38,17 @@ public:
     }
 };
 
+static RustRootedNodeLists* s_root;
+
 void register_rust_rooted_node_lists()
 {
-    // NB: The root lives as long as the heap of the main thread, which lives as long as the process.
-    static RustRootedNodeLists* s_root = nullptr;
     VERIFY(!s_root);
     s_root = new RustRootedNodeLists;
+}
+
+void unregister_rust_rooted_node_lists()
+{
+    delete exchange(s_root, nullptr);
 }
 
 }

@@ -267,6 +267,23 @@ pub extern "C" fn web_rust_message_port_disentangle_ports_of_environment(
     MessagePort::disentangle_ports_of_realm(vm, realm);
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_supports_process_transport() -> bool {
+    libipc_rust::PROCESS_TRANSPORT_ENABLED
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_prepare_embedded_runtime() {
+    libweb_rust::set_embedded_runtime();
+    libjs_rust::set_embedded_runtime();
+    libwasm_engine::runtime::jit::set_embedded_runtime();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_stop_embedded_rendering_threads() {
+    libweb_rust::stop_embedded_rendering_threads();
+}
+
 /// Releases what the thread's agent keeps outside its heap, for an agent that goes away.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_shut_down_agent() {

@@ -16,6 +16,9 @@ const DEFAULT_MAX_THREADS: usize = 8;
 
 /// The threads that mark a heap, the thread that owns it included.
 pub(crate) fn thread_count() -> usize {
+    if crate::is_embedded_runtime() {
+        return 1;
+    }
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {
         if let Some(count) = std::env::var("LIBGC_MARKER_THREADS")

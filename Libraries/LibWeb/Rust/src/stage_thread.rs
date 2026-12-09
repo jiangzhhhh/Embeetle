@@ -27,7 +27,7 @@ use std::panic::AssertUnwindSafe;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread::Thread;
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 // This crate is not instrumented by ThreadSanitizer, so TSan cannot see the ordering the hand-off gives between the
@@ -60,11 +60,13 @@ pub(crate) mod tsan {
 /// beside the thread that submitted it.
 pub(crate) struct StageThread {
     thread: Thread,
-    shared: &'static Shared,
+    join: Mutex<Option<JoinHandle<()>>>,
+    shared: Arc<Shared>,
 }
 
 /// What a stage thread shares with the threads that hand it jobs.
 struct Shared {
+    stopping: AtomicBool,
     /// The jobs handed to the thread and not taken yet, the last one handed first, each linked to the one handed
     /// before it.
     handed: AtomicPtr<JobHeader>,
@@ -136,20 +138,26 @@ impl StageThread {
     /// Spawns a thread named `name`, which lives as long as the process, and which calls `release_more` once it has
     /// given back the memory it freed.
     pub(crate) fn spawn(name: &str, release_more: fn()) -> Self {
-        let shared: &'static Shared = Box::leak(Box::new(Shared {
+        let shared = Arc::new(Shared {
+            stopping: AtomicBool::new(false),
             handed: AtomicPtr::new(std::ptr::null_mut()),
             tsan_key: AtomicBool::new(false),
-        }));
+        });
+        let worker_shared = Arc::clone(&shared);
         let spawned = std::thread::Builder::new()
             .name(name.into())
             .stack_size(STAGE_THREAD_STACK_SIZE)
             .spawn(move || {
+                let shared = &*worker_shared;
                 run_thread_setup();
                 let mut release_memory_at = None;
                 loop {
                     let last = loop {
                         if let Some(last) = NonNull::new(shared.handed.swap(std::ptr::null_mut(), Ordering::Acquire)) {
                             break last;
+                        }
+                        if shared.stopping.load(Ordering::Acquire) {
+                            return;
                         }
                         let Some(deadline) = release_memory_at else {
                             std::thread::park();
@@ -186,7 +194,17 @@ impl StageThread {
             .expect("a stage thread could not be started");
         Self {
             thread: spawned.thread().clone(),
+            join: Mutex::new(Some(spawned)),
             shared,
+        }
+    }
+
+    // 宿主关闭任务入口后，先处理已经入队的任务，再等待后台线程及 TLS 析构完成。
+    pub(crate) fn stop(&self) {
+        self.shared.stopping.store(true, Ordering::Release);
+        self.thread.unpark();
+        if let Some(join) = self.join.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            join.join().expect("rendering thread exits normally");
         }
     }
 
@@ -330,6 +348,7 @@ impl StageThread {
 
     /// Hands the job `header` heads to this thread, which runs it after the jobs handed to it before.
     fn hand(&self, header: NonNull<JobHeader>) {
+        assert!(!self.shared.stopping.load(Ordering::Acquire));
         tsan::release(&self.shared.tsan_key);
         let before = self
             .shared
@@ -400,7 +419,7 @@ impl StageThread {
 
     /// The key the calling thread counts the jobs it made for this thread by.
     fn key(&self) -> usize {
-        std::ptr::from_ref(self.shared).addr()
+        Arc::as_ptr(&self.shared).addr()
     }
 }
 
@@ -922,6 +941,12 @@ fn wait_for<T>(mut ready: impl FnMut() -> Option<T>) -> T {
 }
 
 static RENDER_THREAD: OnceLock<StageThread> = OnceLock::new();
+
+pub(crate) fn stop_render_thread() {
+    if let Some(thread) = RENDER_THREAD.get() {
+        thread.stop();
+    }
+}
 
 /// The Render thread, which runs the jobs on every document's render state that the host does not run itself.
 pub(crate) fn render_thread() -> &'static StageThread {

@@ -53,6 +53,9 @@ impl StyleLayoutPool {
     /// The pool a pass on `threads` threads runs on besides the calling thread, or none for a pass on one thread. The
     /// threads of the process stay as they are, however many a pass asks for.
     pub(crate) fn for_threads(&self, threads: u32) -> Option<Arc<rayon::ThreadPool>> {
+        if crate::is_embedded_runtime() {
+            return None;
+        }
         let workers = workers_for_threads(threads);
         if workers == 0 {
             return None;

@@ -17,4 +17,4 @@ set(GENERATED_SOURCES
 )
 
 ladybird_lib(LibImageDecoderClient imagedecoderclient)
-target_link_libraries(LibImageDecoderClient PRIVATE LibCore LibIPC LibGfx)
+target_link_libraries(LibImageDecoderClient PRIVATE LibCore ${LADYBIRD_WEB_PROTOCOL_TARGET} LibGfx)

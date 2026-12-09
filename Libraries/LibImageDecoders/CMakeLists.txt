@@ -29,7 +29,7 @@ target_link_libraries(LibImageDecoders PRIVATE
     LibCrypto
     LibFileSystem
     LibGfx
-    LibIPC
+    ${LADYBIRD_WEB_PROTOCOL_TARGET}
     LibTextCodec
     LibUnicode
     LibXML

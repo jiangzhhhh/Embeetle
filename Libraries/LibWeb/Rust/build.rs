@@ -4082,6 +4082,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         Path::new("Compositor/RenderClockRustFFI.h"),
     );
 
+    // 宿主绘制接口单独生成，绘制契约变化时只重编译消费它的适配代码。
+    let mut host_paint_config = base_config.clone();
+    host_paint_config.namespaces = Some(vec!["Web".to_string(), "Layout".to_string(), "RustFFI".to_string()]);
+    expose_shared_abi_types_as_cpp_types(&mut host_paint_config);
+    expose_compositing_types_as_cpp_types(&mut host_paint_config);
+    host_paint_config.includes.push("LibWeb/Layout/LayoutRustFFI.h".into());
+    generate_ffi_header(
+        host_paint_config,
+        &[manifest_dir.join("src/painting/display_list/host_primitives.rs")],
+        &out_dir,
+        Path::new("Painting/HostPaintRustFFI.h"),
+    );
+
     // Layout engine header - namespace Web::Layout::RustFFI, layered on the tree-builder
     // header.
     let mut layout_config = base_config;

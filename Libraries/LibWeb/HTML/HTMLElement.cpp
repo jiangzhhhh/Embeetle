@@ -55,6 +55,7 @@
 #include <LibWeb/HTML/HTMLTableElement.h>
 #include <LibWeb/HTML/HTMLTemplateElement.h>
 #include <LibWeb/HTML/Numbers.h>
+#include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
@@ -1245,7 +1246,8 @@ void HTMLElement::set_own_inline_style(DOM::Element& element, CSS::CSSStylePrope
 
 static GC::Ref<CSS::CSSStyleProperties> slider_track_style_without_native_appearance()
 {
-    static auto& style = *new GC::Root<CSS::CSSStyleProperties>;
+    static u8 cache_key;
+    auto& style = surrounding_agent().cached_form_control_style(&cache_key);
     if (!style) {
         style = CSS::CSSStyleProperties::create({}, {});
         style->set_declarations_from_text(R"~~~(

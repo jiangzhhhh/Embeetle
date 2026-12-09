@@ -7,14 +7,27 @@ set(SOURCES
     RawAttachment.cpp
     RawMessage.cpp
     ReceivedMessageBytes.cpp
-    StartupTransport.cpp
     ThreadSafeMessagePoster.cpp
     TransportHandle.cpp
 )
 
+if (LADYBIRD_EMBEDDED_ONLY)
+    # 嵌入版保留字节编解码和句柄所有权，从构建中排除浏览器的跨进程传输。
+    list(APPEND SOURCES TransportUnavailable.cpp)
+    if (APPLE)
+        list(APPEND SOURCES AttachmentMachPort.cpp)
+    else()
+        list(APPEND SOURCES Attachment.cpp)
+    endif()
+    ladybird_lib(LibWebProtocol webprotocol)
+    target_compile_definitions(LibWebProtocol PRIVATE LADYBIRD_EMBEDDED_ONLY)
+    target_link_libraries(LibWebProtocol PRIVATE LibCore LibThreading LibURL)
+    return()
+endif()
+
 # The transport is the Rust one, which LibIPC's copy of the crate gives C++ an interface to.
 import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libipc_rust FEATURES allocator cpp_transport FFI_HEADER RustFFI.h)
-list(APPEND SOURCES Transport.cpp)
+list(APPEND SOURCES StartupTransport.cpp Transport.cpp)
 
 if (APPLE)
     list(APPEND SOURCES AttachmentMachPort.cpp)

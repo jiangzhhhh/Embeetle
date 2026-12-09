@@ -26,6 +26,7 @@ class WEBCOMMON_API SelectedFile {
 public:
     SelectedFile(Utf16String name, ByteBuffer contents, Optional<i64> last_modified = {});
     SelectedFile(Utf16String name, IPC::File file, Optional<i64> last_modified = {});
+    ~SelectedFile();
 
     static Optional<i64> last_modified_time_of_file(Core::Handle const&);
 

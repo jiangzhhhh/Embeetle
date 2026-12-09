@@ -73,6 +73,12 @@ impl Options {
     }
 }
 
+static EMBEDDED_RUNTIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_embedded_runtime() {
+    EMBEDDED_RUNTIME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn options() -> Options {
     static OPTIONS: OnceLock<Options> = OnceLock::new();
     *OPTIONS.get_or_init(|| {
@@ -127,6 +133,7 @@ pub fn options() -> Options {
             all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64")
         ));
         options.enabled &= super::interpreter::cpu_supports_jit();
+        options.sync |= EMBEDDED_RUNTIME.load(std::sync::atomic::Ordering::Relaxed);
         options
     })
 }

@@ -169,7 +169,7 @@ impl CompositorPoster {
         let descriptor = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(buffer.descriptor) };
         #[cfg(windows)]
         // SAFETY: C++ hands over a descriptor of its own.
-        let descriptor = libipc_rust::transport_windows::OwnedDescriptor::from(unsafe {
+        let descriptor = libipc_rust::windows_descriptor::OwnedDescriptor::from(unsafe {
             <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(
                 buffer.descriptor,
             )
@@ -250,6 +250,13 @@ impl PaintStage {
 }
 
 static PAINT_THREAD: OnceLock<PaintThread> = OnceLock::new();
+
+pub(crate) fn stop_paint_thread() {
+    if let Some(stage) = PAINT_THREAD.get() {
+        stage.thread.run(|| Presenting::lend(|presenting| *presenting.stage = PaintStage::default()));
+        stage.thread.stop();
+    }
+}
 
 fn the_paint_thread() -> &'static PaintThread {
     PAINT_THREAD.get_or_init(|| PaintThread {

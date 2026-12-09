@@ -7,15 +7,18 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.Serialization;
 using UnityEngine.UI;
 
 namespace Embeetle.Unity
 {
     [DisallowMultipleComponent, RequireComponent(typeof(RectTransform))]
-    public sealed class EmbeetleWindow : MonoBehaviour
+    public sealed class EmbeetleWindow : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IScrollHandler
     {
         public const string SamplerUrl = "sample://dom-css-sampler";
+        public const string InteractiveSampleUrl = "sample://interactive";
+        private const string InteractiveSampleBase = "https://embeetle.invalid/";
 
         [SerializeField] private string initialUrl = SamplerUrl;
         [SerializeField] private bool openOnStart = true;
@@ -36,6 +39,8 @@ namespace Embeetle.Unity
             public string FontSize { get; set; }
             public string FontWeight { get; set; }
             public string ZIndex { get; set; }
+            public string ImageFit { get; set; }
+            public string FontStyle { get; set; }
             public string ImageData { get; set; }
             public float Opacity { get; set; }
             public float X { get; set; }
@@ -58,9 +63,10 @@ namespace Embeetle.Unity
         private readonly Dictionary<string, Widget> widgets = new Dictionary<string, Widget>(StringComparer.Ordinal);
         private readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         private RectTransform viewport;
-        private Font font;
+        private RectTransform previewRoot;
         private Text status;
         private int mainThread;
+        private int? pressedPointer;
         private EmbeetlePageSession session;
 
         public int WindowId => GetInstanceID();
@@ -68,25 +74,26 @@ namespace Embeetle.Unity
         internal bool OpenOnStart => openOnStart;
         public string Url { get; private set; }
         public uint? NativePageId => session?.PageId;
-        public bool IsOpen => PresentedVersion != 0;
+        public bool IsOpen => PresentedVersion != 0 || HttpStatus.HasValue;
         public bool IsLoading => session != null && !IsOpen;
         public string LastError { get; private set; }
+        public string PageTitle { get; private set; }
+        public uint? HttpStatus { get; private set; }
+        public uint ResponseBytes { get; private set; }
+        public string DocumentPresentationStatus => HttpStatus.HasValue && PresentedVersion == 0
+            ? "HTML 已加载，正文尚未绘制" : null;
         public bool ShowSamplerStatus { get => showSamplerStatus; set => showSamplerStatus = value; }
         public ulong PresentedVersion { get; private set; }
         public int WidgetCount => widgets.Count;
         public int PendingBatchCount => session?.PendingCount ?? 0;
         public bool LastCallbackOnWorker { get; private set; }
+        public event Action<Uri> NavigationRequested;
 
         public GameObject FindWidget(string id) => widgets.TryGetValue(id, out Widget widget) ? widget.Rect.gameObject : null;
 
         private void Awake()
         {
             mainThread = Thread.CurrentThread.ManagedThreadId;
-#if UNITY_EDITOR_OSX
-            font = Font.CreateDynamicFontFromOSFont(new[] { "PingFang SC", "Hiragino Sans GB", "Arial Unicode MS" }, 16);
-#else
-            font = Font.CreateDynamicFontFromOSFont("Microsoft YaHei", 16);
-#endif
             viewport = CreateRect("Embeetle Viewport", transform);
             viewport.anchorMin = Vector2.zero;
             viewport.anchorMax = Vector2.one;
@@ -100,7 +107,7 @@ namespace Embeetle.Unity
         private void Start()
         {
 #if UNITY_EDITOR_WIN || UNITY_EDITOR_OSX
-            if (EmbeetleDllLoader.ActiveWorker == null)
+            if (!EmbeetleDllLoader.LoadedAbiVersion.HasValue)
                 return;
 #endif
             if (openOnStart && !IsOpen)
@@ -115,10 +122,27 @@ namespace Embeetle.Unity
             {
                 if (!EmbeetlePageSession.TickCurrentFrame())
                     throw new InvalidOperationException("Embeetle 无法推进页面或生成增量。");
+                if (session.IsRemote && !HttpStatus.HasValue && session.ReadLoadedDocument() is EmbeetleNative.LoadedDocument document)
+                {
+                    Url = document.Url;
+                    PageTitle = document.Title;
+                    HttpStatus = document.HttpStatus;
+                    ResponseBytes = document.ResponseBytes;
+                    UpdateStatus();
+                    Debug.Log($"Embeetle 已解析网页 {Url}，HTTP {HttpStatus}，{ResponseBytes} 字节，标题「{PageTitle}」。", this);
+                }
                 if (session.CallbackError is Exception callbackError)
                     throw new InvalidOperationException("Embeetle 无法复制回调数据。", callbackError);
                 while (session.TryTake(out EmbeetlePageSession.Batch batch))
                     ApplyBatch(batch);
+                if (session.IsInteractive && (session.IsRemote || NavigationRequested != null) &&
+                    session.TakeNavigation() is string address && TryParseWebAddress(address, out Uri destination))
+                {
+                    if (NavigationRequested != null)
+                        NavigationRequested(destination);
+                    else
+                        Open(destination.AbsoluteUri);
+                }
             }
             catch (Exception error)
             {
@@ -131,20 +155,34 @@ namespace Embeetle.Unity
         public bool Open(string url)
         {
             RequireMainThread();
-            if (!Uri.TryCreate(url, UriKind.Absolute, out _))
-                return ReportError("请输入绝对 URL。");
-
-            if (!string.Equals(url, SamplerUrl, StringComparison.Ordinal))
-                return ReportError($"实时 sampler 只支持 {SamplerUrl}。");
+            if (string.Equals(url, InteractiveSampleUrl, StringComparison.Ordinal))
+            {
+                var sample = Resources.Load<TextAsset>("InteractiveSample");
+                return sample != null
+                    ? OpenHtml(sample.text, InteractiveSampleBase, InteractiveSampleUrl)
+                    : ReportError("找不到 InteractiveSample.html。");
+            }
+            bool samplerUrl = string.Equals(url, SamplerUrl, StringComparison.Ordinal);
+            Uri address = null;
+            if (!samplerUrl && !TryParseWebAddress(url, out address))
+                return ReportError("请输入 HTTP(S) 网页地址。");
 
             Close();
             try
             {
-                var sampler = Resources.Load<TextAsset>("DomCssSampler");
-                if (sampler == null)
-                    throw new FileNotFoundException("找不到 DomCssSampler.html。");
-                session = new EmbeetlePageSession(unchecked((uint)WindowId), sampler.bytes);
-                Url = url;
+                uint id = unchecked((uint)WindowId);
+                if (samplerUrl)
+                {
+                    var sampler = Resources.Load<TextAsset>("DomCssSampler");
+                    if (sampler == null)
+                        throw new FileNotFoundException("找不到 DomCssSampler.html。");
+                    session = new EmbeetlePageSession(id, sampler.bytes);
+                }
+                else
+                {
+                    session = new EmbeetlePageSession(id, address.AbsoluteUri);
+                }
+                Url = samplerUrl ? url : address.AbsoluteUri;
                 UpdateStatus();
                 return true;
             }
@@ -155,14 +193,49 @@ namespace Embeetle.Unity
             }
         }
 
+        public bool OpenHtml(string html, string baseUrl) => OpenHtml(html, baseUrl, baseUrl);
+
+        private bool OpenHtml(string html, string baseUrl, string displayUrl)
+        {
+            RequireMainThread();
+            if (string.IsNullOrEmpty(html) || !TryParseWebAddress(baseUrl, out Uri address))
+                return ReportError("请输入 HTML 和有效的 HTTP(S) 基础地址。");
+            Close();
+            try
+            {
+                session = new EmbeetlePageSession(unchecked((uint)WindowId), address.AbsoluteUri, Encoding.UTF8.GetBytes(html));
+                Url = displayUrl;
+                UpdateStatus();
+                return true;
+            }
+            catch (Exception error)
+            {
+                Close();
+                return ReportError(error.Message);
+            }
+        }
+
+        private static bool TryParseWebAddress(string url, out Uri address)
+        {
+            url = url?.Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out address) && !string.IsNullOrEmpty(url))
+                Uri.TryCreate("https://" + url, UriKind.Absolute, out address);
+            return address != null && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)
+                && address.Host.Length != 0 && address.UserInfo.Length == 0;
+        }
+
         public void Close()
         {
             RequireMainThread();
             session?.Dispose();
             session = null;
+            pressedPointer = null;
             ClearWidgets();
             Url = null;
             LastError = null;
+            PageTitle = null;
+            HttpStatus = null;
+            ResponseBytes = 0;
             PresentedVersion = 0;
             LastCallbackOnWorker = false;
             UpdateStatus();
@@ -178,6 +251,7 @@ namespace Embeetle.Unity
                 Destroy(child.gameObject);
             }
             widgets.Clear();
+            previewRoot = null;
             ReleaseTextures();
         }
 
@@ -192,6 +266,65 @@ namespace Embeetle.Unity
         {
             if (Thread.CurrentThread.ManagedThreadId != mainThread)
                 throw new InvalidOperationException("Use the Embeetle window API on the Unity main thread after Awake");
+        }
+
+        public void OnPointerDown(PointerEventData input)
+        {
+            if (input.button == PointerEventData.InputButton.Left && !pressedPointer.HasValue &&
+                ForwardPointer(input, input.pressEventCamera, EmbeetleNative.PointerEvent.Down, Vector2.zero, true))
+                pressedPointer = input.pointerId;
+        }
+
+        public void OnPointerUp(PointerEventData input)
+        {
+            if (input.button != PointerEventData.InputButton.Left || pressedPointer != input.pointerId)
+                return;
+            pressedPointer = null;
+            if (!ForwardPointer(input, input.pressEventCamera, EmbeetleNative.PointerEvent.Up, Vector2.zero, false))
+                SendPointer(EmbeetleNative.PointerEvent.Cancel, 0, 0, Vector2.zero);
+        }
+
+        public void OnScroll(PointerEventData input)
+        {
+            const float cssPixelsPerWheelNotch = 120;
+            Vector2 delta = new Vector2(input.scrollDelta.x, -input.scrollDelta.y) * cssPixelsPerWheelNotch;
+            if (delta != Vector2.zero && ForwardPointer(input, input.enterEventCamera, EmbeetleNative.PointerEvent.Wheel, delta, true))
+                input.Use();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused || !pressedPointer.HasValue)
+                return;
+            pressedPointer = null;
+            SendPointer(EmbeetleNative.PointerEvent.Cancel, 0, 0, Vector2.zero);
+        }
+
+        private bool ForwardPointer(PointerEventData input, Camera eventCamera, EmbeetleNative.PointerEvent type, Vector2 delta, bool requireInside)
+        {
+            if (previewRoot == null ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(previewRoot, input.position, eventCamera, out Vector2 local) ||
+                (requireInside && !previewRoot.rect.Contains(local)))
+                return false;
+            int x = Mathf.FloorToInt(local.x - previewRoot.rect.xMin);
+            int y = Mathf.FloorToInt(previewRoot.rect.yMax - local.y);
+            return SendPointer(type, x, y, delta);
+        }
+
+        private bool SendPointer(EmbeetleNative.PointerEvent type, int x, int y, Vector2 delta)
+        {
+            if (session?.IsInteractive != true || session.IsClosed)
+                return false;
+            try
+            {
+                return session.SendPointer(type, x, y, delta.x, delta.y);
+            }
+            catch (Exception error)
+            {
+                ReportError(error.Message);
+                Debug.LogException(error, this);
+                return false;
+            }
         }
 
         private static int ReadCount(BinaryReader reader)
@@ -211,6 +344,14 @@ namespace Embeetle.Unity
             return Encoding.UTF8.GetString(bytes);
         }
 
+        private static string ReadImage(BinaryReader reader)
+        {
+            int length = reader.ReadInt32();
+            if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
+                throw new InvalidDataException("Ladybird 增量的图片长度超出数据范围。");
+            return Encoding.ASCII.GetString(reader.ReadBytes(length));
+        }
+
         private static Node ReadNode(BinaryReader reader)
         {
             var node = new Node
@@ -228,7 +369,9 @@ namespace Embeetle.Unity
                 FontSize = ReadText(reader),
                 FontWeight = ReadText(reader),
                 ZIndex = ReadText(reader),
-                ImageData = ReadText(reader),
+                ImageFit = ReadText(reader),
+                FontStyle = ReadText(reader),
+                ImageData = ReadImage(reader),
                 SiblingIndex = reader.ReadInt32(),
                 X = reader.ReadSingle(),
                 Y = reader.ReadSingle(),
@@ -276,7 +419,7 @@ namespace Embeetle.Unity
             {
                 if (!widgets.TryGetValue(node.Id, out Widget widget))
                 {
-                    widget = new Widget { Rect = CreateRect(node.Id, viewport) };
+                    widget = new Widget { Rect = CreateRect(node.Id, PresentationRoot()) };
                     widgets.Add(node.Id, widget);
                     reorder = true;
                 }
@@ -293,26 +436,69 @@ namespace Embeetle.Unity
                 : upserts.Select(node => widgets[node.Id]);
             foreach (Widget widget in changedWidgets)
                 Present(widget, reorder);
+            if (session.IsInteractive && textures.Count != 0)
+            {
+                var used = new HashSet<string>(widgets.Values.Select(widget => widget.Node.ImageData), StringComparer.Ordinal);
+                foreach (string image in textures.Keys.Where(image => !used.Contains(image)).ToArray())
+                {
+                    Destroy(textures[image]);
+                    textures.Remove(image);
+                }
+            }
 
             PresentedVersion = batch.Version;
             LastCallbackOnWorker = batch.ThreadId != mainThread;
             UpdateStatus();
             if (firstBatch)
-                Debug.Log($"Embeetle sampler {WindowId}, page={batch.PageId}, v{PresentedVersion}, widgets={widgets.Count}, callbackOnWorker={LastCallbackOnWorker}", this);
+                Debug.Log($"Embeetle 首帧 {Url}, page={batch.PageId}, v{PresentedVersion}, widgets={widgets.Count}, callbackOnWorker={LastCallbackOnWorker}", this);
         }
 
         private void UpdateStatus()
         {
             if (status != null)
-                status.text = LastError ?? (IsOpen ? $"渲染树 v{PresentedVersion}\n{widgets.Count} 个 uGUI 对象" :
+            {
+                status.transform.parent.gameObject.SetActive(session?.IsInteractive != true || PresentedVersion == 0);
+                status.text = LastError ?? (DocumentPresentationStatus is string documentStatus ? $"{PageTitle}\nHTTP {HttpStatus} · {documentStatus}" :
+                    IsOpen ? $"渲染树 v{PresentedVersion}\n{widgets.Count} 个 uGUI 对象" :
                     IsLoading ? "Ladybird 正在加载" : "窗口已关闭");
+            }
+        }
+
+        private RectTransform PresentationRoot()
+        {
+            if (!session.IsInteractive)
+                return viewport;
+            if (previewRoot == null)
+            {
+                previewRoot = CreateRect("网页视口", viewport);
+                Place(previewRoot, 0, 0, EmbeetlePageSession.PreviewWidth, EmbeetlePageSession.PreviewHeight);
+                previewRoot.gameObject.AddComponent<RectMask2D>();
+                var inputSurface = previewRoot.gameObject.AddComponent<Image>();
+                inputSurface.color = Color.clear;
+                inputSurface.canvasRenderer.cullTransparentMesh = false;
+                FitPreviewToViewport();
+            }
+            return previewRoot;
+        }
+
+        private void OnRectTransformDimensionsChange()
+        {
+            if (previewRoot != null)
+                FitPreviewToViewport();
+        }
+
+        private void FitPreviewToViewport()
+        {
+            float scale = Mathf.Min(viewport.rect.width / EmbeetlePageSession.PreviewWidth,
+                viewport.rect.height / EmbeetlePageSession.PreviewHeight);
+            previewRoot.localScale = new Vector3(scale, scale, 1);
         }
 
         private void Present(Widget widget, bool reorder)
         {
             Node node = widget.Node;
             Widget parent = node.ParentId == null ? null : widgets[node.ParentId];
-            RectTransform parentRect = parent?.Rect ?? viewport;
+            RectTransform parentRect = parent?.Rect ?? PresentationRoot();
             if (widget.Rect.parent != parentRect)
                 widget.Rect.SetParent(parentRect, false);
             if (reorder)
@@ -348,7 +534,7 @@ namespace Embeetle.Unity
                 widget.Background.SetPaint(start, end, radius);
                 widget.Background.canvasRenderer.SetAlpha(node.Opacity);
 
-                if (node.Tag == "button" && widget.Rect.GetComponent<Button>() == null)
+                if (!session.IsInteractive && node.Tag == "button" && widget.Rect.GetComponent<Button>() == null)
                 {
                     widget.Background.raycastTarget = true;
                     widget.Rect.gameObject.AddComponent<Button>().targetGraphic = widget.Background;
@@ -359,21 +545,45 @@ namespace Embeetle.Unity
             {
                 if (widget.Image == null)
                     widget.Image = CreateGraphic<RawImage>("Image", widget.Rect);
-                widget.Image.texture = GetTexture(node.ImageData);
+                Texture2D texture = GetTexture(node.ImageData);
+                widget.Image.texture = texture;
+                widget.Image.uvRect = node.ImageFit == "cover" ? CoverImage(texture, node) : new Rect(0, 0, 1, 1);
+                Vector2 size = new Vector2(node.Width, node.Height);
+                if (node.ImageFit == "contain")
+                {
+                    float scale = Mathf.Min(node.Width / texture.width, node.Height / texture.height);
+                    size = new Vector2(texture.width, texture.height) * scale;
+                }
+                Place(widget.Image.rectTransform, (node.Width - size.x) / 2, (node.Height - size.y) / 2, size.x, size.y);
+                widget.Image.canvasRenderer.SetAlpha(node.Opacity);
             }
 
             if (!string.IsNullOrEmpty(node.Text) || widget.Text != null)
             {
                 if (widget.Text == null)
                     widget.Text = CreateGraphic<Text>("Text", widget.Rect);
-                widget.Text.font = font;
-                widget.Text.fontSize = Mathf.Max(1, Mathf.RoundToInt(Number(node.FontSize, 14)));
-                widget.Text.fontStyle = Number(node.FontWeight) >= 600 ? FontStyle.Bold : FontStyle.Normal;
+                widget.Text.font = EmbeetleUnityFont.Shared;
+                widget.Text.fontSize = EmbeetleUnityFont.Size(Number(node.FontSize, 14));
+                widget.Text.fontStyle = EmbeetleUnityFont.Style(Number(node.FontWeight) >= 600,
+                    node.FontStyle.StartsWith("italic", StringComparison.Ordinal) || node.FontStyle.StartsWith("oblique", StringComparison.Ordinal));
+                widget.Text.supportRichText = false;
                 widget.Text.color = CssColor(node.Foreground);
+                widget.Text.canvasRenderer.SetAlpha(node.Opacity);
                 widget.Text.alignment = node.Tag == "button" ? TextAnchor.MiddleCenter : TextAnchor.UpperLeft;
+                widget.Text.horizontalOverflow = node.Tag == "text-line" ? HorizontalWrapMode.Overflow : HorizontalWrapMode.Wrap;
                 widget.Text.verticalOverflow = VerticalWrapMode.Overflow;
                 widget.Text.text = node.Text;
             }
+        }
+
+        private static Rect CoverImage(Texture2D texture, Node node)
+        {
+            if (node.Width <= 0 || node.Height <= 0)
+                return new Rect(0, 0, 1, 1);
+            float ratio = (node.Width / node.Height) / ((float)texture.width / texture.height);
+            float width = Mathf.Min(1, ratio);
+            float height = Mathf.Min(1, 1 / ratio);
+            return new Rect((1 - width) * 0.5f, (1 - height) * 0.5f, width, height);
         }
 
         private void AddStatus()
@@ -387,7 +597,7 @@ namespace Embeetle.Unity
             RectTransform statusRect = CreateRect("Status", panel);
             Place(statusRect, 18, 16, 224, 58);
             status = statusRect.gameObject.AddComponent<Text>();
-            status.font = font;
+            status.font = EmbeetleUnityFont.Shared;
             status.fontSize = 20;
             status.color = Color.white;
             status.raycastTarget = false;
@@ -419,8 +629,6 @@ namespace Embeetle.Unity
         {
             session?.Dispose();
             ReleaseTextures();
-            if (font != null)
-                Destroy(font);
         }
 
         private static RectTransform CreateRect(string name, Transform parent)

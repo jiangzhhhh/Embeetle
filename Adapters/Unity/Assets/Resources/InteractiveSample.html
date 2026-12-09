@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Embeetle 交互面板</title>
+<style>
+  body { margin: 0; min-height: 1500px; background: #f2f5fa; color: #182c48; font: 24px sans-serif; }
+  main { padding: 96px 64px; }
+  h1 { font-size: 40px; }
+  button { padding: 16px 28px; border: 0; border-radius: 8px; background: #245cc3; color: white; font: inherit; }
+  #scroll { position: fixed; top: 0; left: 0; width: 100%; padding: 12px 64px; background: #dde8fc; }
+  #below { position: absolute; top: 1040px; left: 64px; }
+</style>
+<main>
+  <h1>Embeetle 交互面板</h1>
+  <p id="message">等待点击</p>
+  <button id="update">点击更新</button>
+  <p>向下滚动以查看下方内容。</p>
+  <p id="below">已进入页面下半部</p>
+</main>
+<output id="scroll">滚动距离 0</output>
+<script>
+  let count = 0;
+  document.getElementById('update').addEventListener('click', () => {
+    document.getElementById('message').textContent = '页面已响应 ' + ++count + ' 次';
+  });
+  addEventListener('scroll', () => {
+    document.getElementById('scroll').textContent = '滚动距离 ' + Math.round(scrollY);
+  });
+</script>
+</html>

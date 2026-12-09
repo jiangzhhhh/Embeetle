@@ -32,8 +32,14 @@ void FontPlugin::install(FontPlugin& plugin)
     s_the = &plugin;
 }
 
-FontPlugin::FontPlugin(bool is_layout_test_mode, Gfx::SystemFontProvider* font_provider)
+void FontPlugin::shut_down()
+{
+    delete exchange(s_the, nullptr);
+}
+
+FontPlugin::FontPlugin(bool is_layout_test_mode, Gfx::SystemFontProvider* font_provider, bool allows_font_file_loading)
     : m_is_layout_test_mode(is_layout_test_mode)
+    , m_allows_font_file_loading(allows_font_file_loading)
 {
     if (!font_provider)
         font_provider = &static_cast<Gfx::PathFontProvider&>(Gfx::FontDatabase::the().install_system_font_provider(make<Gfx::PathFontProvider>()));

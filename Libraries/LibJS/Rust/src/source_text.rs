@@ -343,6 +343,10 @@ fn park_source_texts_idle_for(idle_time: Duration) {
         ak::release_unused_allocator_memory();
         IS_PARKING.store(false, Ordering::Release);
     };
+    if crate::is_embedded_runtime() {
+        park();
+        return;
+    }
     if std::thread::Builder::new()
         .name("LibJS source parking".into())
         .spawn(park)

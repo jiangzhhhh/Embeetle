@@ -54,11 +54,15 @@ public:
             MUST(Core::System::release_address_space(reservation, head_size));
         if (tail_size != 0)
             MUST(Core::System::release_address_space(reinterpret_cast<void*>(aligned_start + size), tail_size));
+        m_reservation = reinterpret_cast<void*>(aligned_start);
+        m_reservation_size = size;
 #else
         // VirtualFree with MEM_RELEASE can only release the complete
         // reservation, so keep the inaccessible head and tail on Windows.
         (void)head_size;
         (void)tail_size;
+        m_reservation = reservation;
+        m_reservation_size = reservation_size.value();
 #endif
 
         m_base = aligned_start;
@@ -78,6 +82,14 @@ public:
 
     FlatPtr start() const { return m_base; }
     FlatPtr end() const { return start() + size; }
+
+    void release()
+    {
+        VERIFY(m_reservation);
+        publish_base(0);
+        MUST(Core::System::release_address_space(exchange(m_reservation, nullptr), m_reservation_size));
+        m_base = 0;
+    }
 
 private:
     static void publish_base(FlatPtr base)
@@ -99,6 +111,8 @@ private:
     static constinit inline HeapRegionBaseCopyRegistration* s_base_copies { nullptr };
 
     FlatPtr m_base { 0 };
+    void* m_reservation { nullptr };
+    size_t m_reservation_size { 0 };
 };
 
 static HeapRegion& heap_region()
@@ -110,6 +124,17 @@ static HeapRegion& heap_region()
 void BlockAllocator::wake_decommit_worker_async()
 {
     FFI::rust_gc_wake_decommit_worker();
+}
+
+void BlockAllocator::prepare_embedded_runtime()
+{
+    FFI::rust_gc_set_embedded_runtime();
+}
+
+void BlockAllocator::release_embedded_heap_region()
+{
+    if (js_heap_region_base)
+        heap_region().release();
 }
 
 AK::Duration BlockAllocator::set_cold_block_age_for_testing(AK::Duration age)

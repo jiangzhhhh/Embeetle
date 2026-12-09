@@ -24,6 +24,8 @@ Embeetle 是基于 Ladybird 的嵌入式 Web UI 项目，面向游戏引擎内�
 
 核心与宿主之间的呈现数据格式和 API 将在 Unity MVP 接入时确定。
 
+分阶段验收和当前进度见[完整嵌入改造计划](Documentation/EmbeetleEmbeddingPlan.md)。
+
 Web 执行模式和辅助线程预算见[线程模型设计](Documentation/EmbeetleThreading.md)。渲染树的数据和宿主表达见[渲染树与 uGUI 图元映射](Documentation/EmbeetleRenderTree.md)。
 
 Unity uGUI 的运行演示见 [Unity 宿主适配工程](Adapters/Unity/README.md)。

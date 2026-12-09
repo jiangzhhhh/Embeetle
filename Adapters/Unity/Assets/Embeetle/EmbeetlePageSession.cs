@@ -8,6 +8,8 @@ namespace Embeetle.Unity
 {
     internal sealed class EmbeetlePageSession : IDisposable
     {
+        internal const int PreviewWidth = 1440;
+        internal const int PreviewHeight = 810;
         internal readonly struct Batch
         {
             public readonly uint PageId;
@@ -30,22 +32,43 @@ namespace Embeetle.Unity
         private static bool lastTickSucceeded;
         private static readonly EmbeetleNative.BatchCallback callback = RouteBatch;
         private static readonly HashSet<EmbeetlePageSession> sessions = new HashSet<EmbeetlePageSession>();
+        internal static bool HasOpenPages => sessions.Count != 0;
         private readonly Queue<Batch> pending = new Queue<Batch>();
         private GCHandle callbackContext;
         private IntPtr page;
 
         public uint PageId { get; }
+        internal bool IsRemote { get; }
+        internal bool IsInteractive { get; }
         internal bool IsClosed => page == IntPtr.Zero;
         public int PendingCount => pending.Count;
         public Exception CallbackError { get; private set; }
 
         public EmbeetlePageSession(uint id, byte[] html)
+            : this(id, html, null)
+        {
+        }
+
+        internal EmbeetlePageSession(uint id, string url, byte[] html = null)
+            : this(id, html, url)
+        {
+        }
+
+        private EmbeetlePageSession(uint id, byte[] html, string url)
         {
             PageId = id;
+            IsInteractive = url != null;
+            IsRemote = IsInteractive && html == null;
             callbackContext = GCHandle.Alloc(this);
             try
             {
-                page = EmbeetleNative.CreatePage(id, 1024, 900, html, callback, GCHandle.ToIntPtr(callbackContext));
+                IntPtr context = GCHandle.ToIntPtr(callbackContext);
+                if (IsRemote)
+                    page = EmbeetleNative.LoadUrl(id, PreviewWidth, PreviewHeight, url, callback, context);
+                else if (IsInteractive)
+                    page = EmbeetleNative.CreateInteractivePage(id, PreviewWidth, PreviewHeight, url, html, callback, context);
+                else
+                    page = EmbeetleNative.CreatePage(id, 1024, 900, html, callback, context);
             }
             finally
             {
@@ -53,9 +76,16 @@ namespace Embeetle.Unity
                     callbackContext.Free();
             }
             if (page == IntPtr.Zero)
-                throw new InvalidOperationException("Embeetle 无法创建 sampler 页面。");
+                throw new InvalidOperationException("Embeetle 无法创建页面。");
             sessions.Add(this);
         }
+
+        internal EmbeetleNative.LoadedDocument? ReadLoadedDocument() => EmbeetleNative.ReadLoadedDocument(page);
+
+        internal bool SendPointer(EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY) =>
+            EmbeetleNative.SendPointer(page, type, x, y, wheelX, wheelY);
+
+        internal string TakeNavigation() => EmbeetleNative.TakeNavigation(page);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetForPlay() => CloseAll();
@@ -139,7 +169,8 @@ namespace Embeetle.Unity
         {
             page = IntPtr.Zero;
             pending.Clear();
-            callbackContext.Free();
+            if (callbackContext.IsAllocated)
+                callbackContext.Free();
         }
     }
 }

@@ -73,20 +73,20 @@ impl From<OwnedFd> for Attachment {
 #[cfg(windows)]
 #[derive(Debug)]
 pub struct Attachment {
-    descriptor: crate::transport_windows::OwnedDescriptor,
+    descriptor: crate::windows_descriptor::OwnedDescriptor,
 }
 
 #[cfg(windows)]
 impl Attachment {
-    pub fn from_descriptor(descriptor: crate::transport_windows::OwnedDescriptor) -> Self {
+    pub fn from_descriptor(descriptor: crate::windows_descriptor::OwnedDescriptor) -> Self {
         Self { descriptor }
     }
 
-    pub fn into_descriptor(self) -> crate::transport_windows::OwnedDescriptor {
+    pub fn into_descriptor(self) -> crate::windows_descriptor::OwnedDescriptor {
         self.descriptor
     }
 
-    pub(crate) fn into_raw(self) -> (usize, crate::transport_windows::DescriptorKind) {
+    pub(crate) fn into_raw(self) -> (usize, crate::windows_descriptor::DescriptorKind) {
         self.descriptor.into_raw()
     }
 }

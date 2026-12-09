@@ -59,7 +59,7 @@ impl RawAttachment {
         }
         #[cfg(windows)]
         {
-            use crate::transport_windows::{DescriptorKind, OwnedDescriptor};
+            use crate::windows_descriptor::{DescriptorKind, OwnedDescriptor};
             let kind = DescriptorKind::from_raw(self.disposition).expect("a raw attachment names a known kind");
             // SAFETY: The caller hands over the descriptor.
             Attachment::from_descriptor(unsafe { OwnedDescriptor::from_raw(self.value, kind) })
@@ -112,7 +112,7 @@ impl RawAttachment {
         }
     }
 
-    #[cfg(all(windows, not(any(test, feature = "local_handle_broker"))))]
+    #[cfg(all(windows, not(any(test, feature = "local_handle_broker", feature = "codec-only"))))]
     pub(crate) fn placeholder() -> Self {
         Self {
             value: 0,

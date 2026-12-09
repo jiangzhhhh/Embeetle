@@ -96,7 +96,7 @@ compile_ipc(VideoPresentation/VideoPresentationClient.ipc VideoPresentation/Vide
 compile_ipc(VideoPresentation/VideoPresentationServer.ipc VideoPresentation/VideoPresentationServerEndpoint.h)
 
 ladybird_lib(LibMedia media EXPLICIT_SYMBOL_EXPORT)
-target_link_libraries(LibMedia PRIVATE LibCore LibCrypto LibIPC LibGfx LibThreading LibUnicode)
+target_link_libraries(LibMedia PRIVATE LibCore LibCrypto ${LADYBIRD_WEB_PROTOCOL_TARGET} LibGfx LibThreading LibUnicode)
 target_link_libraries(LibMedia PUBLIC LibAudio LibMediaCodecs)
 
 if (APPLE)

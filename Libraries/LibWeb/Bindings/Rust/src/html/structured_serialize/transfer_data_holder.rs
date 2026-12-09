@@ -50,6 +50,9 @@ impl CarriedChannelEnd {
     /// A data holder that is encoded leaves the process, as far as this end knows, so the end changes over to a transport.
     fn encode_owned(self, encoder: &mut Encoder) -> Result<(), EncodeError> {
         let (token, messages, transport) = match self {
+            Self::Held(_) if !libipc_rust::PROCESS_TRANSPORT_ENABLED => {
+                return Err(EncodeError::InvalidValue("Embeetle has no remote message port transport"));
+            }
             Self::Held(end) => {
                 let (messages, transport) = end.leave_process();
                 (0, messages, transport)

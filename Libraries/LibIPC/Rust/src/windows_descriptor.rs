@@ -8,10 +8,13 @@
 
 use std::ffi::c_void;
 use std::io;
+#[cfg(not(feature = "codec-only"))]
 use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
-use windows_sys::Win32::Networking::WinSock::{SOCKET, WSADATA, WSAGetLastError, WSAStartup, closesocket};
+use windows_sys::Win32::Networking::WinSock::{SOCKET, closesocket};
+#[cfg(not(feature = "codec-only"))]
+use windows_sys::Win32::Networking::WinSock::{WSADATA, WSAGetLastError, WSAStartup};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 pub(crate) fn handle_of(descriptor: usize) -> HANDLE {
@@ -26,6 +29,7 @@ pub(crate) fn descriptor_of_handle(handle: HANDLE) -> usize {
     handle as usize
 }
 
+#[cfg(not(feature = "codec-only"))]
 pub(crate) fn start_winsock() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
@@ -34,6 +38,7 @@ pub(crate) fn start_winsock() {
     });
 }
 
+#[cfg(not(feature = "codec-only"))]
 pub(crate) fn last_socket_error() -> io::Error {
     io::Error::from_raw_os_error(unsafe { WSAGetLastError() })
 }

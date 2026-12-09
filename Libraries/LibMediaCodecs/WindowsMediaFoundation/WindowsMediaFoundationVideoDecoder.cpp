@@ -22,7 +22,9 @@
 #include <LibMediaCodecs/VideoSurfaceCache.h>
 #include <LibMediaCodecs/WindowsMediaFoundation/WindowsMediaFoundation.h>
 #include <LibMediaCodecs/WindowsMediaFoundation/WindowsMediaFoundationVideoDecoder.h>
-#include <LibPlatformFeatures/ProcessFeatures.h>
+#ifndef LADYBIRD_EMBEDDED_ONLY
+#    include <LibPlatformFeatures/ProcessFeatures.h>
+#endif
 
 #include <d3d12.h>
 #include <mfd3d12.h>
@@ -161,8 +163,11 @@ DecoderErrorOr<void> refuse_size_that_cannot_be_decoded_into_textures(CodecID co
     return DecoderError::format(DecoderErrorCategory::NotImplemented, "Media Foundation cannot decode {}x{} {} into textures", size.width(), size.height(), codec_id);
 }
 
-bool can_decode_into_textures(ParsedCodec const& codec)
+bool can_decode_into_textures([[maybe_unused]] ParsedCodec const& codec)
 {
+#ifdef LADYBIRD_EMBEDDED_ONLY
+    return false;
+#else
     // A process with no device has not necessarily set its features up either.
     auto* device = D3D12VideoDevice::the();
     if (device == nullptr)
@@ -174,6 +179,7 @@ bool can_decode_into_textures(ParsedCodec const& codec)
         return false;
     device->end_process_if_removed();
     return device->decodes(codec);
+#endif
 }
 
 DecoderErrorOr<ComPtr<IMFDXGIDeviceManager>> create_device_manager()

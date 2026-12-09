@@ -19,6 +19,7 @@ public:
 
     static EventLoopPlugin& the();
     static void install(EventLoopPlugin&);
+    static void shut_down();
 
     ~EventLoopPlugin();
 

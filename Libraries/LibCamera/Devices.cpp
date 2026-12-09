@@ -5,8 +5,10 @@
  */
 
 #include <AK/NeverDestroyed.h>
-#include <LibCamera/ClientConnection.h>
 #include <LibCamera/Devices.h>
+#ifndef LADYBIRD_EMBEDDED_ONLY
+#    include <LibCamera/ClientConnection.h>
+#endif
 
 namespace Camera {
 
@@ -18,6 +20,9 @@ Devices& Devices::the()
 
 void Devices::ensure_watching()
 {
+#ifdef LADYBIRD_EMBEDDED_ONLY
+    report({});
+#else
     if (m_watching)
         return;
 
@@ -40,10 +45,14 @@ void Devices::ensure_watching()
         }
         report(devices.release_value());
     });
+#endif
 }
 
 bool Devices::request_fresh_device_list()
 {
+#ifdef LADYBIRD_EMBEDDED_ONLY
+    return false;
+#else
     if (!m_watching)
         return false;
     auto connection = ClientConnection::acquire();
@@ -51,6 +60,7 @@ bool Devices::request_fresh_device_list()
         return false;
     connection.value()->request_device_list();
     return true;
+#endif
 }
 
 void Devices::report(Vector<DeviceInfo> devices)

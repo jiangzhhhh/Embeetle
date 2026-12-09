@@ -49,11 +49,15 @@ endif()
 if (WIN32)
     list(APPEND SOURCES
         Direct3D12/D3D12VideoDevice.cpp
-        FFmpeg/FFmpegD3D12VAVideoDecoder.cpp
-        FFmpeg/FFmpegHardwareVideoDecoder.cpp
         WindowsMediaFoundation/WindowsMediaFoundation.cpp
         WindowsMediaFoundation/WindowsMediaFoundationVideoDecoder.cpp
     )
+    if (NOT LADYBIRD_EMBEDDED_ONLY)
+        list(APPEND SOURCES
+            FFmpeg/FFmpegD3D12VAVideoDecoder.cpp
+            FFmpeg/FFmpegHardwareVideoDecoder.cpp
+        )
+    endif()
 endif()
 
 if (USE_VULKAN_DMABUF_IMAGES)
@@ -97,7 +101,7 @@ foreach(major IN LISTS SYSTEM_FFMPEG_HEADER_MAJORS)
     set_target_properties(${objects} PROPERTIES DEFINE_SYMBOL LibMediaCodecs_EXPORTS)
     target_include_directories(${objects} SYSTEM BEFORE PRIVATE "${SYSTEM_FFMPEG_${major}_INCLUDE_DIRECTORY}")
     target_compile_options(${objects} PRIVATE -fvisibility=hidden)
-    target_link_libraries(${objects} PRIVATE LibCore LibGfx LibIPC LibPlatformFeatures LibThreading LibAudio Vulkan::Vulkan)
+    target_link_libraries(${objects} PRIVATE LibCore LibGfx ${LADYBIRD_WEB_PROTOCOL_TARGET} LibPlatformFeatures LibThreading LibAudio Vulkan::Vulkan)
     list(APPEND SOURCES $<TARGET_OBJECTS:${objects}>)
 endforeach()
 
@@ -114,7 +118,16 @@ compile_ipc(../../Services/VideoDecoderServer/VideoDecoderServerControl.ipc ../.
 compile_ipc(../../Services/VideoDecoderServer/VideoDecoderServerControlClient.ipc ../../Services/VideoDecoderServer/VideoDecoderServerControlClientEndpoint.h)
 
 ladybird_lib(LibMediaCodecs mediacodecs EXPLICIT_SYMBOL_EXPORT)
-target_link_libraries(LibMediaCodecs PRIVATE LibCore LibGfx LibIPC LibPlatformFeatures LibThreading)
+target_link_libraries(LibMediaCodecs PRIVATE LibCore LibGfx ${LADYBIRD_WEB_PROTOCOL_TARGET} LibThreading)
+if (WIN32 AND LADYBIRD_EMBEDDED_ONLY)
+    # 宿主不启动硬件解码辅助进程，软件解码沿用缺省的平台功能设置。
+    set_property(SOURCE
+        HardwareVideoDecoders.cpp FFmpeg/FFmpegVideoDecoder.cpp
+        WindowsMediaFoundation/WindowsMediaFoundationVideoDecoder.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_EMBEDDED_ONLY)
+else()
+    target_link_libraries(LibMediaCodecs PRIVATE LibPlatformFeatures)
+endif()
 target_link_libraries(LibMediaCodecs PUBLIC LibAudio)
 
 if (ANDROID)

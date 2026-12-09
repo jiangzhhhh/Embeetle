@@ -147,6 +147,11 @@ fn compress_soon(text: &Arc<CompressibleText>) {
     use std::sync::mpsc::{Sender, channel};
     use std::sync::{OnceLock, Weak};
 
+    if crate::is_embedded_runtime() {
+        text.compress();
+        return;
+    }
+
     static QUEUE: OnceLock<Option<Mutex<Sender<Weak<CompressibleText>>>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (sender, receiver) = channel::<Weak<CompressibleText>>();

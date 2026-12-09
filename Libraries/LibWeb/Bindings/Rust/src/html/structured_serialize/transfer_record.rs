@@ -57,7 +57,7 @@ fn file_from_raw_descriptor(raw: RawDescriptor) -> File {
     let descriptor = unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) };
     #[cfg(windows)]
     // SAFETY: The caller hands the descriptor over.
-    let descriptor = libipc_rust::transport_windows::OwnedDescriptor::from(unsafe {
+    let descriptor = libipc_rust::windows_descriptor::OwnedDescriptor::from(unsafe {
         <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(raw)
     });
     File(descriptor)

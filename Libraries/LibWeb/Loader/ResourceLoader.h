@@ -53,6 +53,7 @@ public:
     // Route requests through their top-level site's client, falling back to the server with no site
     // for requests without a site or without a client for that site.
     void set_client(Optional<Utf16String> const& top_level_site, NonnullRefPtr<Requests::RequestClient>);
+    void set_in_process_network_loader(NonnullRefPtr<Fetch::Engine::NetworkLoader> loader) { m_in_process_network_loader = move(loader); }
 
     using OnHeadersReceived = Fetch::Engine::NetworkLoader::OnHeadersReceived;
     using OnDataReceived = Fetch::Engine::NetworkLoader::OnDataReceived;
@@ -109,6 +110,7 @@ private:
 
     GC::Heap& m_heap;
     RefPtr<Requests::RequestClient> m_request_client;
+    RefPtr<Fetch::Engine::NetworkLoader> m_in_process_network_loader;
     HashMap<Utf16String, RefPtr<Requests::RequestClient>> m_site_request_clients;
     HashTable<NonnullRefPtr<Requests::Request>> m_active_requests;
 

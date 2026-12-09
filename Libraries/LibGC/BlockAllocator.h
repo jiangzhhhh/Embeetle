@@ -58,6 +58,9 @@ public:
     // work that's piled up. Call this at the end of a GC sweep.
     static void wake_decommit_worker_async();
 
+    static void prepare_embedded_runtime();
+    static void release_embedded_heap_region();
+
     // How long a block can sit unused before its pages go back to the system. Tests make it short to see this happen.
     // Returns the age it replaces.
     static AK::Duration set_cold_block_age_for_testing(AK::Duration);

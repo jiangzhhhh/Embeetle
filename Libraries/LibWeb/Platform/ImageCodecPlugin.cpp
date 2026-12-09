@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibIPC/TransportHandle.h>
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 
 namespace Web::Platform {
@@ -13,6 +14,10 @@ namespace Web::Platform {
 static thread_local ImageCodecPlugin* s_the;
 
 ImageCodecPlugin::~ImageCodecPlugin() = default;
+
+void ImageCodecPlugin::connect_frame_client(IPC::TransportHandle)
+{
+}
 
 ImageCodecPlugin& ImageCodecPlugin::the()
 {

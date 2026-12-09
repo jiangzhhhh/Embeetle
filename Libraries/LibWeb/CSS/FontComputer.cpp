@@ -147,7 +147,7 @@ void FontLoader::start_loading_next_source()
                 return;
             }
         }
-        if (m_sources.is_empty()) {
+        if (m_sources.is_empty() || !Platform::FontPlugin::the().allows_font_file_loading()) {
             font_did_load_or_fail(nullptr);
             return;
         }

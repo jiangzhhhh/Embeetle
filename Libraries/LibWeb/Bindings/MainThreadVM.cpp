@@ -17,11 +17,13 @@
 #include <LibCore/ThreadEventQueue.h>
 #include <LibFetch/Fetch/Engine/WholeBodyTransport.h>
 #include <LibFetch/ServiceWorker/ResponseBodyReader.h>
+#include <LibGC/BlockAllocator.h>
 #include <LibGC/CellAllocator.h>
 #include <LibGC/DeferGC.h>
 #include <LibGC/Heap.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibJS/Runtime/VM.h>
+#include <LibThreading/ThreadPool.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
 #include <LibWeb/Bindings/Element.h>
@@ -57,6 +59,7 @@
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
+#include <LibWeb/Platform/FontPlugin.h>
 #include <LibWeb/Platform/ImageCodecPlugin.h>
 #include <LibWeb/Platform/ThreadPoolWork.h>
 #include <LibWeb/ServiceWorker/CacheStorage.h>
@@ -203,14 +206,19 @@ void initialize_agent(HTML::AgentType type)
 }
 
 extern "C" void web_rust_shut_down_agent();
+extern "C" void web_rust_prepare_embedded_runtime();
+extern "C" void web_rust_stop_embedded_rendering_threads();
 
-void shut_down_agent()
+static void shut_down_agent_impl(bool embedded)
 {
     auto& vm = JS::VM::the();
     auto& agent = HTML::surrounding_agent();
 
-    // NB: A window agent lives as long as its process does.
-    VERIFY(&agent != main_thread_similar_origin_window_agent_ptr());
+    VERIFY(embedded == (&agent == main_thread_similar_origin_window_agent_ptr()));
+    if (embedded) {
+        agent.event_loop->task_queue().remove_tasks_matching([](HTML::Task const&) { return true; });
+        agent.event_loop->task_queue().discard_further_tasks();
+    }
 
     agent.detach_script_abort_handle();
 
@@ -226,6 +234,8 @@ void shut_down_agent()
     // steps.
     agent.fetch_executor->shutdown();
     Platform::EventLoopPlugin::set_discard_deferred_invocations_on_this_thread(true);
+    if (embedded)
+        Threading::ThreadPool::shut_down_process_pools();
     auto& event_queue = Core::ThreadEventQueue::current();
     for (;;) {
         if (ResourceLoader::is_initialized())
@@ -246,6 +256,10 @@ void shut_down_agent()
     ResourceLoader::shut_down();
     Platform::ImageCodecPlugin::shut_down();
 
+    if (embedded) {
+        DOM::unregister_rust_rooted_node_lists();
+        main_thread_similar_origin_window_agent_ptr() = nullptr;
+    }
     // NB: The agent goes before the heap does, as it holds roots. The VM stays reachable while it is destroyed, as the
     //     finalizers of the cells in its heap use it.
     (void)HTML::take_surrounding_agent();
@@ -255,9 +269,31 @@ void shut_down_agent()
     //     this thread's allocator still holds goes back when the thread exits.
     Fetch::Engine::WholeBodyTransport::forget_all_on_this_thread();
     ak_kmalloc_collect();
-    ladybird_did_end_short_lived_thread();
+    if (!embedded) {
+        ladybird_did_end_short_lived_thread();
+        --s_worker_agent_count;
+    }
+}
 
-    --s_worker_agent_count;
+void shut_down_agent()
+{
+    shut_down_agent_impl(false);
+}
+
+void initialize_embedded_agent()
+{
+    GC::BlockAllocator::prepare_embedded_runtime();
+    web_rust_prepare_embedded_runtime();
+    initialize_agent(HTML::AgentType::SimilarOriginWindow);
+}
+
+void shut_down_embedded_agent()
+{
+    shut_down_agent_impl(true);
+    web_rust_stop_embedded_rendering_threads();
+    Platform::FontPlugin::shut_down();
+    Platform::EventLoopPlugin::shut_down();
+    GC::BlockAllocator::release_embedded_heap_region();
 }
 
 size_t worker_agent_count()

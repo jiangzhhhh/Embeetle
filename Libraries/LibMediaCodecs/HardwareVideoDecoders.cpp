@@ -15,7 +15,7 @@
 #ifdef USE_VAAPI
 #    include <LibMediaCodecs/FFmpeg/FFmpegVAAPIVideoDecoder.h>
 #endif
-#ifdef AK_OS_WINDOWS
+#if defined(AK_OS_WINDOWS) && !defined(LADYBIRD_EMBEDDED_ONLY)
 #    include <LibMediaCodecs/FFmpeg/FFmpegD3D12VAVideoDecoder.h>
 #    include <LibMediaCodecs/WindowsMediaFoundation/WindowsMediaFoundationVideoDecoder.h>
 #endif
@@ -43,7 +43,7 @@ static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_vaapi_video_decoder(Co
 }
 #endif
 
-#ifdef AK_OS_WINDOWS
+#if defined(AK_OS_WINDOWS) && !defined(LADYBIRD_EMBEDDED_ONLY)
 static Optional<DecoderCapabilities> windows_media_foundation_direct3d12_capabilities(ParsedCodec const& codec)
 {
     return WindowsMediaFoundation::WindowsMediaFoundationVideoDecoder::capabilities(codec, WindowsMediaFoundation::WindowsMediaFoundationVideoDecoder::Mode::Direct3D12);
@@ -62,7 +62,7 @@ ReadonlySpan<VideoDecoderRegistration> hardware_video_decoders()
         VideoDecoderRegistration { VideoToolbox::VideoToolboxVideoDecoder::capabilities, create_videotoolbox_video_decoder },
     };
     return decoders;
-#elif defined(AK_OS_WINDOWS)
+#elif defined(AK_OS_WINDOWS) && !defined(LADYBIRD_EMBEDDED_ONLY)
     // Media Foundation decodes H.264 and HEVC on the GPU, and FFmpeg decodes VP9 and AV1 there.
     static constexpr Array decoders {
         VideoDecoderRegistration { windows_media_foundation_direct3d12_capabilities, create_windows_media_foundation_direct3d12_video_decoder },

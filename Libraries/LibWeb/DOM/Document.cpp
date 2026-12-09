@@ -1072,7 +1072,9 @@ void Document::finalize()
     }
     CSS::ComputedValuesFFI::rust_custom_property_registry_destroy(m_rust_custom_property_registry);
     Base::finalize();
-    HTML::main_thread_event_loop().unregister_document({}, *this);
+    // 销毁整个堆时，事件循环会与文档一起释放，其弱引用表无需逐个注销。
+    if (!heap().is_collecting_everything())
+        HTML::main_thread_event_loop().unregister_document({}, *this);
 }
 
 void Document::initialize_document()

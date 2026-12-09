@@ -31,5 +31,6 @@ private:
 // Registers the root of the lists of nodes that Rust code makes in frames of its own with the heap of the main thread,
 // which must be the current heap. See with_rooted_node_list() in Rust/src/dom/rooted_nodes.rs.
 void register_rust_rooted_node_lists();
+void unregister_rust_rooted_node_lists();
 
 }

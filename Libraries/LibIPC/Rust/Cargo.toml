@@ -34,6 +34,7 @@ windows-sys = { version = "0.61", features = [
 [features]
 default = []
 allocator = ["dep:ladybird_allocator"]
+codec-only = []
 # The extern "C" interface of the transports, for LibIPC's copy of the crate alone.
 cpp_transport = ["dep:rustc-demangle"]
 local_handle_broker = []

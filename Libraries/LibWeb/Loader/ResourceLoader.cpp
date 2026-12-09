@@ -248,7 +248,8 @@ void ResourceLoader::look_up_known_hsts_host(Optional<HTTP::NetworkIsolationKey>
 {
     auto request_client = request_client_for(network_isolation_key);
     if (!request_client) {
-        Core::deferred_invoke([on_answer = move(on_answer)] { on_answer(true); });
+        bool is_known = !m_in_process_network_loader || is_preloaded_hsts_host(host);
+        Core::deferred_invoke([on_answer = move(on_answer), is_known] { on_answer(is_known); });
         return;
     }
     request_client->look_up_known_hsts_host(host, move(on_answer));
@@ -533,6 +534,9 @@ RefPtr<Fetch::Engine::NetworkTransportHandle> ResourceLoader::load(Fetch::Engine
         on_complete(false, {}, error, {});
         return nullptr;
     }
+
+    if (m_in_process_network_loader)
+        return m_in_process_network_loader->load(request, move(on_headers_received), move(on_data_received), move(on_cached_body_available), move(on_complete), transfer_lease);
 
     auto protocol_request = start_network_request(request, transfer_lease);
     if (!protocol_request) {

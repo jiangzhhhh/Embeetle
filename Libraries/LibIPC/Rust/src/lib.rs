@@ -15,6 +15,11 @@ extern crate self as libipc_rust;
 #[cfg(feature = "allocator")]
 extern crate ladybird_allocator;
 
+#[cfg(all(feature = "codec-only", feature = "cpp_transport"))]
+compile_error!("The embedded codec build cannot include the browser transport");
+
+pub const PROCESS_TRANSPORT_ENABLED: bool = !cfg!(feature = "codec-only");
+
 #[cfg(feature = "cpp_transport")]
 #[allow(unsafe_code)]
 #[path = "../../../RustDemangle.rs"]
@@ -31,25 +36,28 @@ pub mod cpp_connection;
 pub mod cpp_mach_bootstrap;
 #[cfg(feature = "cpp_transport")]
 pub mod cpp_transport;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "codec-only")))]
 mod handle_broker;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(target_vendor = "apple"), not(feature = "codec-only")))]
 mod poller;
+#[cfg(not(feature = "codec-only"))]
 mod receive_queue;
 #[cfg(unix)]
+#[cfg_attr(feature = "codec-only", allow(dead_code))]
 mod shared_memory;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(target_vendor = "apple"), not(feature = "codec-only")))]
 mod socket;
+#[cfg(not(feature = "codec-only"))]
 pub mod transport;
-#[cfg(target_vendor = "apple")]
+#[cfg(all(target_vendor = "apple", not(feature = "codec-only")))]
 mod transport_mach_port;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(target_vendor = "apple"), not(feature = "codec-only")))]
 mod transport_socket;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "codec-only")))]
 pub mod transport_windows;
 #[cfg(windows)]
-mod windows_descriptor;
-#[cfg(windows)]
+pub mod windows_descriptor;
+#[cfg(all(windows, not(feature = "codec-only")))]
 mod windows_io;
 #[cfg(windows)]
 mod windows_section;
@@ -61,6 +69,7 @@ pub const MAX_MESSAGE_ATTACHMENT_COUNT: usize = 16000;
 /// The largest payload a socket frame or Mach descriptor can represent.
 pub const MAX_MESSAGE_PAYLOAD_SIZE: usize = u32::MAX as usize;
 
+#[cfg(not(feature = "codec-only"))]
 fn validate_message_size(payload_size: usize, attachment_count: usize) -> std::io::Result<()> {
     if payload_size > MAX_MESSAGE_PAYLOAD_SIZE || attachment_count > MAX_MESSAGE_ATTACHMENT_COUNT {
         return Err(std::io::ErrorKind::InvalidInput.into());
@@ -69,8 +78,9 @@ fn validate_message_size(payload_size: usize, attachment_count: usize) -> std::i
 }
 
 #[cfg(target_vendor = "apple")]
+#[cfg_attr(feature = "codec-only", allow(dead_code))]
 pub mod mach;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "codec-only")))]
 pub mod mach_bootstrap;
 
 pub use attachment::Attachment;
@@ -83,7 +93,7 @@ pub use wire::{
     Misbehavior,
 };
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, not(feature = "codec-only")))]
 mod tests {
     use super::*;
     use transport::Transport;

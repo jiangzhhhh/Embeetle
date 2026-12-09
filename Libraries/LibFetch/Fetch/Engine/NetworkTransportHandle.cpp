@@ -19,9 +19,14 @@ NonnullRefPtr<NetworkTransportHandle> NetworkTransportHandle::create(NonnullRefP
     return adopt_ref(*new NetworkTransportHandle(move(request)));
 }
 
-NetworkTransportHandle::NetworkTransportHandle(NonnullRefPtr<Requests::Request> request)
+NonnullRefPtr<NetworkTransportHandle> NetworkTransportHandle::create(NonnullRefPtr<DirectTransport> transport)
+{
+    return adopt_ref(*new NetworkTransportHandle(move(transport)));
+}
+
+NetworkTransportHandle::NetworkTransportHandle(Transport transport)
     : m_id(s_next_transport_id.fetch_add(1))
-    , m_request(move(request))
+    , m_transport(move(transport))
 {
 }
 
@@ -30,28 +35,50 @@ NetworkTransportHandle::~NetworkTransportHandle()
     ASSERT(is_on_owner_thread());
 }
 
+RequestId NetworkTransportHandle::request_id() const
+{
+    if (auto const* request = m_transport.get_pointer<NonnullRefPtr<Requests::Request>>())
+        return RequestId { (*request)->id() };
+    return RequestId { m_id.value() };
+}
+
+Optional<Requests::RequestTransferLeaseKey> NetworkTransportHandle::transfer_lease() const
+{
+    if (auto const* request = m_transport.get_pointer<NonnullRefPtr<Requests::Request>>())
+        return (*request)->transfer_lease();
+    return {};
+}
+
+ByteString const& NetworkTransportHandle::http_version() const
+{
+    return m_transport.visit([](auto const& transport) -> ByteString const& { return transport->http_version(); });
+}
+
 void NetworkTransportHandle::resume_body_delivery_up_to(u64 byte_count)
 {
     ASSERT(is_on_owner_thread());
-    m_request->resume_body_delivery_up_to(byte_count);
+    m_transport.visit([&](auto& transport) { transport->resume_body_delivery_up_to(byte_count); });
 }
 
 void NetworkTransportHandle::pause_body_delivery()
 {
     ASSERT(is_on_owner_thread());
-    m_request->set_body_delivery_paused(true);
+    m_transport.visit(
+        [](NonnullRefPtr<Requests::Request>& request) { request->set_body_delivery_paused(true); },
+        [](NonnullRefPtr<DirectTransport>& transport) { transport->pause_body_delivery(); });
 }
 
 void NetworkTransportHandle::stop()
 {
     ASSERT(is_on_owner_thread());
-    m_request->stop();
+    m_transport.visit([](auto& transport) { transport->stop(); });
 }
 
 void NetworkTransportHandle::release_transfer_lease()
 {
     ASSERT(is_on_owner_thread());
-    m_request->release_transfer_lease();
+    if (auto* request = m_transport.get_pointer<NonnullRefPtr<Requests::Request>>())
+        (*request)->release_transfer_lease();
 }
 
 void NetworkTransportHandle::set_control_executor(FetchExecutor& executor)
@@ -101,19 +128,22 @@ Function<void()> NetworkTransportHandle::take_on_stop_requested()
 void NetworkTransportHandle::set_on_requires_network(Function<void()> on_requires_network)
 {
     ASSERT(is_on_owner_thread());
-    m_request->on_requires_network = move(on_requires_network);
+    if (auto* request = m_transport.get_pointer<NonnullRefPtr<Requests::Request>>())
+        (*request)->on_requires_network = move(on_requires_network);
+    else if (on_requires_network)
+        on_requires_network();
 }
 
 void NetworkTransportHandle::set_on_upload_progress(Function<void(u64 bytes_sent)> on_upload_progress)
 {
     ASSERT(is_on_owner_thread());
-    m_request->on_upload_progress = move(on_upload_progress);
+    m_transport.visit([&](auto& transport) { transport->on_upload_progress = move(on_upload_progress); });
 }
 
 void NetworkTransportHandle::set_on_teardown(Function<void(Requests::Request::TeardownReason)> on_teardown)
 {
     ASSERT(is_on_owner_thread());
-    m_request->on_teardown = move(on_teardown);
+    m_transport.visit([&](auto& transport) { transport->on_teardown = move(on_teardown); });
 }
 
 }

@@ -9,7 +9,9 @@
 #include <LibGfx/YUVData.h>
 #include <LibMediaCodecs/CodedFrame.h>
 #include <LibMediaCodecs/VideoFrame.h>
-#include <LibPlatformFeatures/ProcessFeatures.h>
+#ifndef LADYBIRD_EMBEDDED_ONLY
+#    include <LibPlatformFeatures/ProcessFeatures.h>
+#endif
 
 #include "FFmpegVideoDecoder.h"
 #include <LibMediaCodecs/FFmpeg/FFmpegFunctions.h>
@@ -49,7 +51,12 @@ DecoderErrorOr<NonnullOwnPtr<FFmpegVideoDecoder>> FFmpegVideoDecoder::try_create
         return DecoderError::format(DecoderErrorCategory::Memory, "Failed to allocate FFmpeg codec context for codec {}", codec_id);
 
     Optional<Codecs::H265::BaseLayerRestriction> base_layer_restriction;
-    if (codec_id == CodecID::H265 && !PlatformFeatures::ProcessFeatures::is_enabled_in_current_process(PlatformFeatures::Feature::SystemFFmpegH265AlphaLayers))
+#ifdef LADYBIRD_EMBEDDED_ONLY
+    constexpr bool allow_h265_alpha_layers = false;
+#else
+    auto allow_h265_alpha_layers = PlatformFeatures::ProcessFeatures::is_enabled_in_current_process(PlatformFeatures::Feature::SystemFFmpegH265AlphaLayers);
+#endif
+    if (codec_id == CodecID::H265 && !allow_h265_alpha_layers)
         base_layer_restriction = Codecs::H265::BaseLayerRestriction {};
 
     auto configuration_for_ffmpeg = codec_initialization_data;

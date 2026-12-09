@@ -365,7 +365,7 @@ impl BlockPool {
             let mut state = lock(&self.state);
             let join = state.joins_runs;
             state.freshly_freed.add(run, join);
-            defer_decommit && !core::mem::replace(&mut state.in_decommit_registry, true)
+            defer_decommit && !crate::is_embedded_runtime() && !core::mem::replace(&mut state.in_decommit_registry, true)
         };
         if needs_registering {
             DecommitWorker::the().register_pending(self.clone());
@@ -715,7 +715,9 @@ pub unsafe extern "C" fn rust_gc_block_pool_return_freed_blocks_to_system(pool: 
 /// Wakes the decommit worker, starting it if it is not running yet, so that it discards the blocks freed since.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_gc_wake_decommit_worker() {
-    abort_on_panic(|| DecommitWorker::the().kick());
+    if !crate::is_embedded_runtime() {
+        abort_on_panic(|| DecommitWorker::the().kick());
+    }
 }
 
 /// Sets how long a block can sit unused before its pages go back to the system, and returns the age it replaces.

@@ -57,6 +57,16 @@ mod rust_demangle;
 #[path = "../../../RustPanic.rs"]
 mod rust_panic;
 
+static EMBEDDED_RUNTIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_embedded_runtime() {
+    EMBEDDED_RUNTIME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn is_embedded_runtime() -> bool {
+    EMBEDDED_RUNTIME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Compile-time conversion of an ASCII string literal to `&'static [u16]`.
 ///
 /// Produces a static `[u16; N]` array, so comparisons like

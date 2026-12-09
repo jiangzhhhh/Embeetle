@@ -76,14 +76,19 @@ compile_ipc(Size.ipc SizeCodecs.h)
 
 ladybird_lib(LibGfx gfx)
 
-target_link_libraries(LibGfx PRIVATE LibCore LibCrypto LibFileSystem LibTextCodec LibIPC LibUnicode)
+if (LADYBIRD_EMBEDDED_ONLY)
+    set_property(SOURCE Font/Typeface.cpp Font/WOFF/Loader.cpp Font/WOFF2/Loader.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_EMBEDDED_ONLY)
+endif()
+
+target_link_libraries(LibGfx PRIVATE LibCore LibCrypto LibFileSystem LibTextCodec ${LADYBIRD_WEB_PROTOCOL_TARGET} LibUnicode)
 
 target_link_libraries(LibGfx PRIVATE JPEG::JPEG harfbuzz)
 
 import_rust_crate(
     MANIFEST_PATH Rust/Cargo.toml
     CRATE_NAME libgfx_rust
-    FEATURES allocator
+    FEATURES allocator ${LADYBIRD_RUST_PROTOCOL_FEATURE}
     FFI_HEADER RustFFI.h
     KEEP_SYMBOLS ladybird_gfx_register_rust_crate_copy
 )

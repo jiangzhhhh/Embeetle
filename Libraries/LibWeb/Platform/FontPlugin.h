@@ -37,11 +37,12 @@ class WEB_API FontPlugin {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    FontPlugin(bool is_layout_test_mode, Gfx::SystemFontProvider* = nullptr);
+    FontPlugin(bool is_layout_test_mode, Gfx::SystemFontProvider* = nullptr, bool allows_font_file_loading = true);
     ~FontPlugin();
 
     static FontPlugin& the();
     static void install(FontPlugin&);
+    static void shut_down();
 
     RefPtr<Gfx::Font> default_font(float point_size, Optional<Gfx::FontVariationSettings> const& font_variation_settings = {}, Optional<Gfx::ShapeFeatures> const& shape_features = {});
 
@@ -49,6 +50,7 @@ public:
     Vector<Utf16FlyString> symbol_font_names();
 
     bool is_layout_test_mode() const { return m_is_layout_test_mode; }
+    bool allows_font_file_loading() const { return m_allows_font_file_loading; }
 
     void set_system_font_family(Utf16FlyString);
 
@@ -64,6 +66,7 @@ private:
     Vector<Utf16FlyString> m_symbol_font_names;
     Optional<Utf16FlyString> m_system_font_family;
     bool m_is_layout_test_mode { false };
+    bool m_allows_font_file_loading { true };
 };
 
 }

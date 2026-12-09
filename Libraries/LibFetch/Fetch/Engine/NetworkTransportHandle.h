@@ -9,6 +9,7 @@
 #include <AK/Function.h>
 #include <AK/ThreadID.h>
 #include <AK/ThreadSafeWeakable.h>
+#include <AK/Variant.h>
 #include <LibFetch/Export.h>
 #include <LibFetch/Fetch/Engine/FetchBodyDeliveryGate.h>
 #include <LibRequests/Request.h>
@@ -18,20 +19,28 @@ namespace Web::Fetch::Engine {
 
 class FetchExecutor;
 
-// Controls the RequestServer request a fetch's response arrives through. Every method, and the handle's destruction,
-// runs on the loop the handle was created on.
+// 每个 handle 及其传输都在创建它的线程上使用和销毁。
 class FETCH_API NetworkTransportHandle final : public FetchBodyDeliveryGate::Transport {
 public:
+    class DirectTransport : public FetchBodyDeliveryGate::Transport {
+    public:
+        virtual ByteString const& http_version() const = 0;
+
+        Function<void(u64)> on_upload_progress;
+        Function<void(Requests::Request::TeardownReason)> on_teardown;
+    };
+
     [[nodiscard]] static NonnullRefPtr<NetworkTransportHandle> create(NonnullRefPtr<Requests::Request>);
+    [[nodiscard]] static NonnullRefPtr<NetworkTransportHandle> create(NonnullRefPtr<DirectTransport>);
     virtual ~NetworkTransportHandle() override;
 
-    [[nodiscard]] RequestId request_id() const { return RequestId { m_request->id() }; }
-    [[nodiscard]] NonnullRefPtr<Requests::Request> const& request() const { return m_request; }
+    [[nodiscard]] RequestId request_id() const;
+    [[nodiscard]] NonnullRefPtr<Requests::Request> const& request() const { return m_transport.get<NonnullRefPtr<Requests::Request>>(); }
     [[nodiscard]] TransportId id() const { return m_id; }
 
     // The key another client adopts the request by, while this process holds its lease.
-    [[nodiscard]] Optional<Requests::RequestTransferLeaseKey> const& transfer_lease() const { return m_request->transfer_lease(); }
-    [[nodiscard]] ByteString const& http_version() const { return m_request->http_version(); }
+    [[nodiscard]] Optional<Requests::RequestTransferLeaseKey> transfer_lease() const;
+    [[nodiscard]] ByteString const& http_version() const;
 
     virtual void resume_body_delivery_up_to(u64 byte_count) override;
     virtual void pause_body_delivery() override;
@@ -56,14 +65,15 @@ public:
     void set_on_teardown(Function<void(Requests::Request::TeardownReason)>);
 
 private:
-    explicit NetworkTransportHandle(NonnullRefPtr<Requests::Request>);
+    using Transport = Variant<NonnullRefPtr<Requests::Request>, NonnullRefPtr<DirectTransport>>;
+    explicit NetworkTransportHandle(Transport);
 
     [[nodiscard]] bool is_on_owner_thread() const { return m_owner_thread.is_current_thread(); }
     void post_transport_control(auto operation);
 
     ThreadSafeWeakRef<FetchExecutor> m_control_executor;
     TransportId const m_id;
-    NonnullRefPtr<Requests::Request> m_request;
+    Transport m_transport;
     AK::ThreadID m_owner_thread { AK::ThreadID::current() };
     bool m_stop_requested { false };
     Function<void()> m_on_stop_requested;

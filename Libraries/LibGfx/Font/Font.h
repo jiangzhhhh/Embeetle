@@ -134,10 +134,11 @@ private:
     // font is.
     NonnullRefPtr<Font> derived_variant(float point_size, ShapeFeatures const&, FontSynthesis) const;
 
-    hb_font_t* create_harfbuzz_font() const;
+    hb_font_t* create_harfbuzz_font();
     FontPixelMetrics compute_pixel_metrics() const;
 
     hb_font_t* m_harfbuzz_font { nullptr };
+    bool m_uses_host_metrics { false };
 
     RasterizerDataSlot<FontRasterizerData> m_rasterizer_data;
 

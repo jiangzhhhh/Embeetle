@@ -48,6 +48,8 @@
 #include <LibWeb/Painting/ChromeMetrics.h>
 #include <LibWeb/Painting/ChromeWidget.h>
 #include <LibWeb/Painting/DocumentPaintState.h>
+#include <LibWeb/Painting/HostPaint.h>
+#include <LibWeb/Painting/HostPaintRustFFI.h>
 #include <LibWeb/Painting/ImagePaint.h>
 #include <LibWeb/Painting/PaintFacts.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
@@ -272,6 +274,61 @@ Utf16String serialize_painting_dump(Layout::BegunRead const& read, DOM::Document
     };
     Layout::RustFFI::painting_dump(document_host(document), &read, viewport_row_slot(read, document), device_viewport_rect, ffi_options, callbacks);
     return move(context.dump);
+}
+
+bool visit_host_paint_primitives(DOM::Document& document, Function<void(HostPaintPrimitive const&)> const& visit)
+{
+    Layout::ForcedReadScope read_scope { document };
+    Layout::BegunRead const& read = read_scope;
+    auto navigable = document.navigable();
+    if (!navigable || navigable->has_compositor_context())
+        return false;
+    // 宿主取帧前，定时器等脚本可能已经让刚提交的布局失效。
+    document.update_layout(DOM::UpdateLayoutReason::HTMLEventLoopRenderingUpdate);
+    if (!document.has_committed_viewport_box())
+        return false;
+    HTML::PaintConfig config { .records_whole_document = true, .notes_record_origins = true };
+    // 复用的绘制块没有文字附注。嵌入页使用只读记录，避免后续帧复用这份记录。
+    if (!document.record_display_list(read, config, PaintCommandCacheMode::ReadOnly))
+        return false;
+    struct Context {
+        DOM::Document& document;
+        Layout::BegunRead const& read;
+        Function<void(HostPaintPrimitive const&)> const& visit;
+    } context { document, read, visit };
+    return Layout::RustFFI::painting_visit_host_primitives(document_host(document), &read, &context,
+        [](void* pointer, Layout::RustFFI::FfiHostPaintPrimitive const* recorded) {
+            auto& context = *static_cast<Context*>(pointer);
+            auto const& primitive = *recorded;
+            u64 owner_id = 0;
+            if (primitive.owner.index != Compositing::RustFFI::NodeSlotId_INVALID.index) {
+                auto const* layout = context.document.layout_node_arena().node_if_live(context.read, primitive.owner);
+                for (; layout; layout = layout->parent()) {
+                    if (auto const* node = layout->dom_node()) {
+                        owner_id = node->unique_id().value();
+                        break;
+                    }
+                }
+            }
+            context.visit({
+                .owner_id = owner_id,
+                .bounds = primitive.bounds,
+                .clip = primitive.clipped ? Optional<Gfx::FloatRect> { primitive.clip } : Optional<Gfx::FloatRect> {},
+                .color = Gfx::Color::from_bgra(primitive.argb),
+                .radius = primitive.radius,
+                .text = primitive.text_length ? StringView { primitive.text, primitive.text_length } : StringView {},
+                .font = static_cast<Gfx::Font const*>(primitive.font),
+            });
+        });
+}
+
+Optional<Gfx::DecodedImageFrame> host_image_frame(DOM::Element& element)
+{
+    auto* image = as_if<HTML::HTMLImageElement>(element);
+    if (!image)
+        return {};
+    auto data = image->decoded_image_data();
+    return data ? data->current_frame() : Optional<Gfx::DecodedImageFrame> {};
 }
 
 OwnersOfVisualContextNodes describe_owners_of_visual_context_nodes(DOM::Document const& document, ReadonlySpan<u32> spatial_node_indices, ReadonlySpan<u32> effect_node_indices)

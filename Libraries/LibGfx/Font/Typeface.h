@@ -246,9 +246,11 @@ protected:
 
     // A typeface without font data of its own.
     Typeface();
+    explicit Typeface(FaceDescription);
 
     virtual void encode_font_data_for_ipc(IPC::Encoder&) const;
     virtual hb_face_t* create_harfbuzz_face() const;
+    virtual bool configure_host_font(hb_font_t*, float) const { return false; }
     // A typeface that the platform picked for a style answers with that style, whatever its tables say.
     virtual Optional<FaceStyle> fixed_style() const { return {}; }
 

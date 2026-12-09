@@ -36,6 +36,12 @@ internal static class Program
 
         try
         {
+            if (args[0] == "PaintOutputSmoke")
+            {
+                PaintOutputSmoke.Run(args[1]);
+                return 0;
+            }
+
             NativeLibrary.SetDllImportResolver(typeof(Program).Assembly, (name, _, _) =>
                 name == LibraryName ? NativeLibrary.Load(args[1]) : nint.Zero);
 
