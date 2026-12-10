@@ -53,8 +53,43 @@ internal static class PaintOutputSmoke
         RunOnWebThread(library, resources, VerifyPaint);
         RunOnWebThread(library, resources, VerifyNetwork);
         RunOnWebThread(library, resources, VerifyHostFont);
-        RunOnWebThread(library, resources, VerifyNewWindowNavigation);
+        RunOnWebThread(library, resources, runtime =>
+        {
+            VerifyNewWindowNavigation(runtime);
+            if (runtime.SupportsFrameReceipts)
+                VerifyFrameReceipts(runtime);
+        });
         Console.WriteLine("PASS direct SDK shutdown and unload five times in one process");
+    }
+
+    private static void VerifyFrameReceipts(PageRuntime runtime)
+    {
+        nint page = runtime.OpenHtml("""
+            <!doctype html><button style="width:200px;height:80px" onclick="this.textContent='AFTER'">BEFORE</button>
+            """);
+        runtime.WaitFor(() => runtime.HasText("BEFORE"), asynchronous: true);
+        ulong first = runtime.Version;
+        runtime.Pointer(page, 1, 35, 35);
+        runtime.Pointer(page, 2, 35, 35);
+        Require(!runtime.Acknowledge(page, first + 1), "A receipt for the wrong version was accepted");
+        var wait = Stopwatch.StartNew();
+        while (wait.ElapsedMilliseconds < 200)
+        {
+            runtime.PumpFrame();
+            Thread.Sleep(10);
+        }
+        Require(runtime.Version == first, "An unacknowledged frame was replaced");
+        Require(runtime.Acknowledge(page, first), "The actual frame version was not acknowledged");
+        runtime.WaitFor(() => runtime.HasText("AFTER"), asynchronous: true);
+        Require(runtime.LastBaseVersion == first, "The next delta did not use the acknowledged base");
+
+        ulong second = runtime.Version;
+        runtime.RequestSnapshot(page);
+        runtime.WaitFor(() => runtime.Version > second, asynchronous: true);
+        Require(runtime.LastBaseVersion == 0 && runtime.HasText("AFTER"), "Snapshot did not replace the unacknowledged delta");
+        Require(runtime.Acknowledge(page, runtime.Version), "The snapshot could not be acknowledged");
+        runtime.Close(page);
+        Console.WriteLine("PASS asynchronous frames, receipt version checking and snapshot recovery");
     }
 
     private static void VerifyNewWindowNavigation(PageRuntime runtime)
@@ -363,6 +398,10 @@ internal static class PaintOutputSmoke
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int RuntimeAction();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int PumpEvents(int wait);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int FrameReceipt(nint page, ulong version);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int SendPointer(nint page, uint type, int x, int y, float dx, float dy);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int ReadResponse(nint page, out uint status, out uint length);
@@ -379,6 +418,10 @@ internal static class PaintOutputSmoke
         private readonly OpenResponse openResponse;
         private readonly PageAction closePage;
         private readonly RuntimeAction closeAll, tick, shutdown;
+        private readonly RuntimeAction? requestFrame;
+        private readonly PumpEvents? pumpEvents;
+        private readonly FrameReceipt? acknowledgeFrame;
+        private readonly PageAction? requestSnapshot;
         private readonly SendPointer sendPointer;
         private readonly ReadResponse readResponse;
         private readonly ReadParsedDocument readDocument;
@@ -389,16 +432,27 @@ internal static class PaintOutputSmoke
 
         internal readonly Dictionary<string, Widget> Widgets = new();
         internal ulong Version { get; private set; }
+        internal ulong LastBaseVersion { get; private set; }
+        internal bool SupportsFrameReceipts => acknowledgeFrame != null;
+
         internal PageRuntime(nint library, string resources)
         {
             T Bind<T>(string name) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, "Embeetle_" + name));
-            Require(Bind<Abi>("GetAbiVersion")() == 7, "Unexpected SDK ABI");
+            uint abi = Bind<Abi>("GetAbiVersion")();
+            Require(abi is 6 or 7 or 8, "Unexpected SDK ABI");
             openUrl = Bind<OpenNative>("CreatePageFromUrl");
             openResponse = Bind<OpenResponse>("CreatePageFromResponse");
             closePage = Bind<PageAction>("ClosePage");
             closeAll = Bind<RuntimeAction>("CloseAllPages");
             tick = Bind<RuntimeAction>("Tick");
             shutdown = Bind<RuntimeAction>("Shutdown");
+            if (abi == 8)
+            {
+                requestFrame = Bind<RuntimeAction>("RequestFrame");
+                pumpEvents = Bind<PumpEvents>("PumpEvents");
+                acknowledgeFrame = Bind<FrameReceipt>("AcknowledgeFrame");
+                requestSnapshot = Bind<PageAction>("RequestFullSnapshot");
+            }
             sendPointer = Bind<SendPointer>("SendPointer");
             readResponse = Bind<ReadResponse>("GetHttpResponse");
             readDocument = Bind<ReadParsedDocument>("GetParsedDocument");
@@ -446,6 +500,7 @@ internal static class PaintOutputSmoke
             Widgets.Clear();
             pending.Clear();
             Version = 0;
+            LastBaseVersion = 0;
         }
 
         internal bool HasText(string text) => Widgets.Values.Any(widget => widget.Text == text);
@@ -487,12 +542,28 @@ internal static class PaintOutputSmoke
         private void Tick()
         {
             Require(tick() == 1, "Could not advance the SDK");
+            ApplyBatches();
+        }
+
+        internal void PumpFrame()
+        {
+            Require(requestFrame!() == 1 && pumpEvents!(0) == 1, "Could not advance an asynchronous frame");
+            ApplyBatches();
+        }
+
+        internal bool Acknowledge(nint page, ulong version) => acknowledgeFrame!(page, version) == 1;
+
+        internal void RequestSnapshot(nint page) => Require(requestSnapshot!(page) == 1, "Could not request a full snapshot");
+
+        private void ApplyBatches()
+        {
             foreach (var (baseVersion, version, bytes) in pending)
             {
                 Require((baseVersion == 0 || baseVersion == Version) && version > Version, "Out-of-order paint batch");
                 if (baseVersion == 0)
                     Widgets.Clear();
                 Version = version;
+                LastBaseVersion = baseVersion;
                 using var nodes = new BinaryReader(new MemoryStream(bytes));
                 uint count = nodes.ReadUInt32();
                 for (uint i = 0; i < count; ++i)
@@ -514,12 +585,15 @@ internal static class PaintOutputSmoke
             pending.Clear();
         }
 
-        internal void WaitFor(Func<bool> predicate, int intervalMs = 20)
+        internal void WaitFor(Func<bool> predicate, int intervalMs = 20, bool asynchronous = false)
         {
             var wait = Stopwatch.StartNew();
             while (wait.Elapsed < TimeSpan.FromSeconds(10))
             {
-                Tick();
+                if (asynchronous)
+                    PumpFrame();
+                else
+                    Tick();
                 if (predicate())
                     return;
                 Thread.Sleep(intervalMs);

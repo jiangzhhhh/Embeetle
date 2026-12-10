@@ -54,6 +54,7 @@
 #include <LibWebCommon/MimeSniff/MimeType.h>
 #include <bit>
 #include <cmath>
+#include <mutex>
 #include <thread>
 
 namespace {
@@ -363,17 +364,18 @@ struct Embeetle_Page {
     void* context;
     u32 id;
     u64 version { 0 };
+    bool awaiting_frame_ack { false };
     bool needs_full_snapshot { true };
     bool remote_preview { false };
     PackedNodes previous_nodes;
     ImagePayloads previous_images;
 
-    bool publish();
+    bool publish(bool require_ack = false);
 };
 
-bool Embeetle_Page::publish()
+bool Embeetle_Page::publish(bool require_ack)
 {
-    if (!callback || client->is_waiting_for_response() || client->network_load_failed())
+    if (awaiting_frame_ack || !callback || client->is_waiting_for_response() || client->network_load_failed())
         return true;
     auto& traversable = static_cast<Web::HTML::LocalTraversableNavigable&>(*client->page().top_level_traversable());
     auto document = traversable.active_document();
@@ -494,6 +496,7 @@ bool Embeetle_Page::publish()
     needs_full_snapshot = false;
     previous_nodes = move(current_nodes);
     previous_images = move(current_images);
+    awaiting_frame_ack = require_ack;
     callback(context, id, base, ++version, batch.data(), static_cast<u32>(batch.size()));
     return true;
 }
@@ -508,14 +511,35 @@ struct Runtime {
     Embeetle::InProcessStorage storage {};
     u64 next_namespace_id { 1 };
     bool busy { false };
+    bool frame_requested { false };
+    bool frame_in_progress { false };
 };
 
 Runtime* runtime;
 bool runtime_was_shut_down;
+std::mutex event_loop_wake_mutex;
+Core::EventLoop* wakeable_event_loop;
 
 bool can_use_runtime()
 {
     return runtime && runtime->owner == std::this_thread::get_id() && !runtime->busy;
+}
+
+bool advance_requested_frame()
+{
+    auto& html_loop = Web::HTML::main_thread_event_loop();
+    if (html_loop.rendering_task_queued_or_running() || html_loop.has_rendering_update_in_flight())
+        return true;
+
+    // 先交付已完成的更新，再安排下一次机会。持续请求新帧也不会饿死当前增量。
+    bool success = true;
+    if (exchange(runtime->frame_in_progress, false)) {
+        for (auto const& entry : runtime->pages)
+            success = entry.value->publish(true) && success;
+    }
+    if (exchange(runtime->frame_requested, false) && !runtime->pages.is_empty())
+        runtime->frame_in_progress = html_loop.rendering_opportunity(Web::HighResolutionTime::unsafe_shared_current_time(), Web::HTML::EventLoop::RenderingOpportunitySource::Manual);
+    return success;
 }
 
 void discard_page(Embeetle_Page& page)
@@ -627,6 +651,10 @@ int32_t EMBEETLE_CALL Embeetle_InitializeWithFont(char const* resource_directory
     Web::Platform::ImageCodecPlugin::install(*new EmbeddedImageCodec);
 
     runtime = new Runtime { .event_loop = move(event_loop) };
+    {
+        std::lock_guard lock { event_loop_wake_mutex };
+        wakeable_event_loop = runtime->event_loop.ptr();
+    }
     Web::StorageAPI::set_storage_area_mirror_client(&runtime->storage);
     return 1;
 }
@@ -840,11 +868,48 @@ int32_t EMBEETLE_CALL Embeetle_Tick(void)
     return success;
 }
 
+int32_t EMBEETLE_CALL Embeetle_PumpEvents(int32_t wait)
+{
+    if (!can_use_runtime())
+        return 0;
+    runtime->busy = true;
+    ScopeGuard clear_busy = [] { runtime->busy = false; };
+    if (!advance_requested_frame())
+        return 0;
+    runtime->event_loop->pump(wait ? Core::EventLoop::WaitMode::WaitForEvents : Core::EventLoop::WaitMode::PollForEvents);
+    forget_finished_pages();
+    return advance_requested_frame();
+}
+
+void EMBEETLE_CALL Embeetle_WakeEvents(void)
+{
+    std::lock_guard lock { event_loop_wake_mutex };
+    if (wakeable_event_loop)
+        wakeable_event_loop->wake();
+}
+
+int32_t EMBEETLE_CALL Embeetle_RequestFrame(void)
+{
+    if (!can_use_runtime())
+        return 0;
+    runtime->frame_requested = true;
+    return 1;
+}
+
+int32_t EMBEETLE_CALL Embeetle_AcknowledgeFrame(Embeetle_Page* page, uint64_t version)
+{
+    if (!can_use_runtime() || !runtime->pages.contains(page) || !page->awaiting_frame_ack || page->version != version)
+        return 0;
+    page->awaiting_frame_ack = false;
+    return 1;
+}
+
 int32_t EMBEETLE_CALL Embeetle_RequestFullSnapshot(Embeetle_Page* page)
 {
     if (!can_use_runtime() || !runtime->pages.contains(page))
         return 0;
     page->needs_full_snapshot = true;
+    page->awaiting_frame_ack = false;
     return 1;
 }
 
@@ -887,6 +952,10 @@ int32_t EMBEETLE_CALL Embeetle_Shutdown(void)
     Web::Bindings::shut_down_embedded_agent();
     Web::StorageAPI::set_storage_area_mirror_client(nullptr);
     Core::ResourceImplementation::install({});
+    {
+        std::lock_guard lock { event_loop_wake_mutex };
+        wakeable_event_loop = nullptr;
+    }
     delete exchange(runtime, nullptr);
     runtime_was_shut_down = true;
     return 1;

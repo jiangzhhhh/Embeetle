@@ -6,6 +6,8 @@ SDK 通过 `Embeetle_InitializeWithFont` 注册宿主的字形和行度量回调
 
 ABI 7 新增 `Embeetle_TakeNewWindowRequest`。宿主在 Web 执行线程取走一条 `_blank` 链接请求，再自行决定如何打开目标 URL。
 
+ABI 8 提供独立的 `Embeetle_PumpEvents`、`Embeetle_RequestFrame` 和 `Embeetle_AcknowledgeFrame`。Windows Unity 在 Web 线程等待定时器、网络和宿主消息。主线程提交请求后可调用 `Embeetle_WakeEvents` 唤醒事件循环，并在应用批次后回报版本。同步宿主仍可使用 `Embeetle_Tick`。
+
 Web Storage 由 SDK 运行时在进程内持有。`localStorage` 在该运行时内按源共享，`sessionStorage` 随 SDK 创建的页面生命周期管理。媒体源无法播放时会向页面报告错误，标准 `<video poster>` 仍可作为图片绘制。
 
 要换库，先在 Web 执行线程关闭所有页面，再调用 `Embeetle_Shutdown`。返回 `1` 后，宿主结束并等待 Web 线程，再卸载动态库。

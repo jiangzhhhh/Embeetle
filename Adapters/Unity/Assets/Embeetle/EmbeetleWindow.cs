@@ -571,6 +571,7 @@ namespace Embeetle.Unity
             }
 
             PresentedVersion = batch.Version;
+            session.AcknowledgeFrame(batch.Version);
             LastCallbackOnWorker = batch.ThreadId != mainThread;
             UpdateStatus();
             if (firstBatch)

@@ -21,7 +21,7 @@ Windows 会在 Editor 进程内保留已经初始化的 OpenSSL 共享库。Embe
 
 ## 加载 QQ 首页
 
-构建完整的 ABI 7 SDK，并在 `Embeetle Window` 的 Inspector 点 **加载 SDK**。把初始 URL 改为 `qq.com`，再点 **打开**。LibWeb 通过进程内网络模块获取主文档和子资源，按 1440 × 810 CSS 像素计算布局。Unity 将首帧和滚动后的绘制记录增量应用到 uGUI，并按 Game View 大小缩放。Inspector 会显示最终 URL、文档标题、HTTP 状态和呈现版本。
+构建完整的 Windows ABI 8 SDK，并在 `Embeetle Window` 的 Inspector 点 **加载 SDK**。把初始 URL 改为 `qq.com`，再点 **打开**。LibWeb 通过进程内网络模块获取主文档和子资源，按 1440 × 810 CSS 像素计算布局。Unity 将首帧和滚动后的绘制记录增量应用到 uGUI，并按 Game View 大小缩放。Inspector 会显示最终 URL、文档标题、HTTP 状态和呈现版本。
 
 鼠标主键和滚轮交给 LibWeb 处理，页面可监听 `click`、`wheel`、`scroll`。滚动和脚本修改后的图元通过同一版本化协议更新。普通同窗口 HTTP(S) GET 链接重新进入 Embeetle 的 URL 加载入口。子框架和输入法仍需接入。
 
@@ -39,7 +39,9 @@ sourceWindow.NewWindowRequested += uri =>
 
 ## Unity Player 接入
 
-Windows x64 把 ABI 7 的 `Embeetle.dll` 和相邻 DLL 一起放入 `Assets/Plugins/x86_64`。macOS 把同架构的 `libEmbeetle.dylib` 和依赖放入 `Assets/Plugins/macOS`。原生插件只启用对应的 Standalone 平台及 CPU，关闭 Editor 兼容性，由 Loader 手动加载。把 `Base/res` 中除 `fonts` 外的资源放到 `Assets/StreamingAssets/Embeetle/res`，供 Player 和 Editor 读取。
+Windows 的 Web 线程独立处理定时器和网络，Unity 在更新点异步请求帧。uGUI 完整应用增量后才确认版本，每页最多有一批在途。停用最后一个活跃窗口组件会停发帧请求，打开的页面仍能执行定时器和网络回调。macOS 继续使用同步 `Tick`。
+
+Windows x64 把 ABI 8 的 `Embeetle.dll` 和相邻 DLL 一起放入 `Assets/Plugins/x86_64`。macOS 把同架构的 `libEmbeetle.dylib` 和依赖放入 `Assets/Plugins/macOS`。原生插件只启用对应的 Standalone 平台及 CPU，关闭 Editor 兼容性，由 Loader 手动加载。把 `Base/res` 中除 `fonts` 外的资源放到 `Assets/StreamingAssets/Embeetle/res`，供 Player 和 Editor 读取。
 
 LibWeb 通过宿主字体回调拿到用来计算宽度和换行的字形度量。字形度量与 uGUI `Text` 使用同一个 Unity 动态 `Font`，字号按相同规则取整。页面字体文件加载在嵌入 SDK 中关闭，CSS 字体族统一映射到 Unity 选择的宿主字体。网页中的粗体和斜体由 Unity `FontStyle` 处理。
 

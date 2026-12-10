@@ -39,6 +39,7 @@ namespace Embeetle.Unity
         private static readonly EmbeetleNative.BatchCallback callback = RouteBatch;
         private static readonly HashSet<EmbeetlePageSession> sessions = new HashSet<EmbeetlePageSession>();
         internal static bool HasOpenPages => sessions.Count != 0;
+        private readonly object batchGate = new object();
         private readonly Queue<Batch> pending = new Queue<Batch>(4);
         private byte[] spareBatchBuffer;
         private GCHandle callbackContext;
@@ -48,8 +49,9 @@ namespace Embeetle.Unity
         internal bool IsRemote { get; }
         internal bool IsInteractive { get; }
         internal bool IsClosed => page == IntPtr.Zero;
-        public int PendingCount => pending.Count;
-        public Exception CallbackError { get; private set; }
+        private Exception callbackError;
+        public int PendingCount { get { lock (batchGate) return pending.Count; } }
+        public Exception CallbackError => Volatile.Read(ref callbackError);
 
         public EmbeetlePageSession(uint id, byte[] html)
             : this(id, html, null)
@@ -143,11 +145,17 @@ namespace Embeetle.Unity
 
         private void OnBatch(uint pageId, ulong baseVersion, ulong version, IntPtr bytes, uint length)
         {
+            lock (batchGate)
+                CopyBatch(pageId, baseVersion, version, bytes, length);
+        }
+
+        private void CopyBatch(uint pageId, ulong baseVersion, ulong version, IntPtr bytes, uint length)
+        {
             byte[] copy = null;
             try
             {
                 int count = checked((int)length);
-                // 回调随同步 Web 请求交付。上次消费完的缓冲区可以直接交给下一批。
+                // 缓冲区归还后，Web 线程可用它接收下一批。
                 int previousCapacity = spareBatchBuffer?.Length ?? 0;
                 if (spareBatchBuffer != null && previousCapacity >= count)
                 {
@@ -166,11 +174,17 @@ namespace Embeetle.Unity
             {
                 if (copy != null)
                     KeepBatchBuffer(copy);
-                CallbackError = error;
+                Volatile.Write(ref callbackError, error);
             }
         }
 
-        public bool TryTake(out Batch batch) => pending.TryDequeue(out batch);
+        public bool TryTake(out Batch batch)
+        {
+            lock (batchGate)
+                return pending.TryDequeue(out batch);
+        }
+
+        internal void AcknowledgeFrame(ulong version) => EmbeetleNative.AcknowledgeFrame(page, version);
 
         public bool RequestFullSnapshot()
         {
@@ -199,14 +213,17 @@ namespace Embeetle.Unity
 
         private void DiscardPending()
         {
-            while (pending.TryDequeue(out Batch batch))
+            while (TryTake(out Batch batch))
                 batch.Release();
         }
 
         private void KeepBatchBuffer(byte[] buffer)
         {
-            if (spareBatchBuffer == null || buffer.Length > spareBatchBuffer.Length)
-                spareBatchBuffer = buffer;
+            lock (batchGate)
+            {
+                if (spareBatchBuffer == null || buffer.Length > spareBatchBuffer.Length)
+                    spareBatchBuffer = buffer;
+            }
         }
     }
 }

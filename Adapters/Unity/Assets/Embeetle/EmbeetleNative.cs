@@ -9,7 +9,7 @@ namespace Embeetle.Unity
 {
     public static class EmbeetleNative
     {
-        public const uint ExpectedAbiVersion = 7;
+        public const uint ExpectedAbiVersion = 8;
 
         internal enum PointerEvent : uint { Down = 1, Up, Wheel, Cancel }
 
@@ -57,6 +57,7 @@ namespace Embeetle.Unity
 
         internal static int Tick() => EmbeetleNativeRuntime.Tick();
         internal static int RequestFullSnapshot(IntPtr page) => EmbeetleNativeRuntime.RequestFullSnapshot(page);
+        internal static void AcknowledgeFrame(IntPtr page, ulong version) => EmbeetleNativeRuntime.AcknowledgeAppliedFrame(page, version);
 #if UNITY_EDITOR
         internal static int ClosePage(IntPtr page) => EmbeetleDllLoader.LoadedAbiVersion.HasValue ? EmbeetleNativeRuntime.ClosePage(page) : 1;
         internal static int CloseAllPages() => EmbeetleDllLoader.LoadedAbiVersion.HasValue ? EmbeetleNativeRuntime.CloseAllPages() : 1;
@@ -88,6 +89,8 @@ namespace Embeetle.Unity
         internal static int Tick() => throw Unsupported();
 
         internal static int RequestFullSnapshot(IntPtr page) => throw Unsupported();
+
+        internal static void AcknowledgeFrame(IntPtr page, ulong version) { }
 
         internal static int ClosePage(IntPtr page) => 1;
 

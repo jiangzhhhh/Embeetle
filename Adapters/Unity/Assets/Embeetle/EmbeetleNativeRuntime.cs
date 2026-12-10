@@ -1,3 +1,6 @@
+#if UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
+#define EMBEETLE_ASYNC_SCHEDULER
+#endif
 #if UNITY_EDITOR_WIN || UNITY_EDITOR_OSX || (!UNITY_EDITOR && (UNITY_STANDALONE_WIN || UNITY_STANDALONE_OSX))
 using System;
 using System.IO;
@@ -9,7 +12,7 @@ using UnityEngine;
 
 namespace Embeetle.Unity
 {
-    internal static class EmbeetleNativeRuntime
+    internal static partial class EmbeetleNativeRuntime
     {
 #if UNITY_EDITOR
         private static EditorExports exports;
@@ -49,6 +52,7 @@ namespace Embeetle.Unity
         private static bool fontPending;
         private static int fontResult;
         private static bool webDone;
+        private static int operationPending;
         private static WebOperation operation;
         private static Action action;
         private static Exception operationError;
@@ -84,6 +88,9 @@ namespace Embeetle.Unity
                     fontPending = true;
                 }
                 requestReady.Set();
+#if EMBEETLE_ASYNC_SCHEDULER
+                QueueFontService();
+#endif
                 fontDone.WaitOne();
                 return fontResult;
             }
@@ -133,40 +140,54 @@ namespace Embeetle.Unity
         {
             EnsureInitialized();
             byte[] address = Encoding.UTF8.GetBytes(url);
-            return OnWebThread(() => CreatePageFromUrl(pageId, width, height, address, (uint)address.Length, callback, context));
+            return OnWebThread(() => RegisterPage(CreatePageFromUrl(pageId, width, height, address, (uint)address.Length, callback, context), true));
         }
 
         internal static EmbeetleNative.LoadedDocument? ReadLoadedDocument(IntPtr page)
         {
+#if EMBEETLE_ASYNC_SCHEDULER
+            return ReadDocumentResult(page);
+#else
             RunWebOperation(WebOperation.Document, page);
             var result = loadedDocument;
             loadedDocument = null;
             return result;
+#endif
         }
 
-        private static void PollLoadedDocument(IntPtr page)
+        private static EmbeetleNative.LoadedDocument? PollLoadedDocument(IntPtr page)
         {
             int available = GetHttpResponse(page, out uint status, out uint size);
             if (available < 0)
                 throw new InvalidOperationException("Embeetle 无法加载 HTTP 文档。");
             if (available == 0 || GetParsedDocument(page, CaptureDocumentCallback, IntPtr.Zero) != 1)
-                return;
-            loadedDocument = new EmbeetleNative.LoadedDocument(status, size, documentUrl, documentTitle);
+                return null;
+            var result = new EmbeetleNative.LoadedDocument(status, size, documentUrl, documentTitle);
             documentUrl = documentTitle = null;
+            return result;
         }
 
         internal static IntPtr CreatePage(uint pageId, uint width, uint height, byte[] html, EmbeetleNative.BatchCallback callback, IntPtr context)
         {
             EnsureInitialized();
-            return OnWebThread(() => CreateSampler(pageId, width, height, html, (uint)html.Length, callback, context));
+            return OnWebThread(() => RegisterPage(CreateSampler(pageId, width, height, html, (uint)html.Length, callback, context)));
         }
 
         internal static IntPtr CreateInteractivePage(uint pageId, uint width, uint height, string url, byte[] html, EmbeetleNative.BatchCallback callback, IntPtr context)
         {
             EnsureInitialized();
             byte[] address = Encoding.UTF8.GetBytes(url);
-            return OnWebThread(() => CreatePageFromResponse(pageId, width, height, address, (uint)address.Length,
-                HtmlMime, (uint)HtmlMime.Length, IntPtr.Zero, 0, html, (uint)html.Length, callback, context));
+            return OnWebThread(() => RegisterPage(CreatePageFromResponse(pageId, width, height, address, (uint)address.Length,
+                HtmlMime, (uint)HtmlMime.Length, IntPtr.Zero, 0, html, (uint)html.Length, callback, context)));
+        }
+
+        private static IntPtr RegisterPage(IntPtr page, bool remote = false)
+        {
+#if EMBEETLE_ASYNC_SCHEDULER
+            return TrackPage(page, remote);
+#else
+            return page;
+#endif
         }
 
         internal static bool IsCssPropertySupported(string name)
@@ -182,12 +203,24 @@ namespace Embeetle.Unity
 
         internal static (string Navigation, string NewWindow) TakeNavigationRequests(IntPtr page, bool sameWindow, bool hasNewWindowListener)
         {
+#if EMBEETLE_ASYNC_SCHEDULER
+            return ReadNavigationResults(page, sameWindow, hasNewWindowListener);
+#else
             takeSameWindow = sameWindow;
             deliverNewWindow = hasNewWindowListener;
             RunWebOperation(WebOperation.Navigation, page);
             var result = (navigation, newWindow);
             navigation = newWindow = null;
             return result;
+#endif
+        }
+
+        private static void PollNavigation(IntPtr page, bool sameWindow, bool hasNewWindowListener)
+        {
+            navigation = newWindow = null;
+            if (sameWindow)
+                ReadNavigation(page, CaptureNavigationCallback, IntPtr.Zero);
+            ReadNewWindow(page, hasNewWindowListener ? CaptureNewWindowCallback : null, IntPtr.Zero);
         }
 
         [AOT.MonoPInvokeCallback(typeof(UrlCallback))]
@@ -226,16 +259,35 @@ namespace Embeetle.Unity
             throw new InvalidOperationException("请先在 Embeetle Window 的 Inspector 中加载动态库。");
 #else
             uint abi = GetAbiVersion();
-            if (abi != EmbeetleNative.ExpectedAbiVersion)
+            if (!IsCompatibleAbi(abi))
                 throw new InvalidOperationException($"Embeetle Player ABI 为 {abi}，期望 {EmbeetleNative.ExpectedAbiVersion}。");
             string directory = Path.Combine(Application.streamingAssetsPath, "Embeetle", "res");
             if (!Directory.Exists(directory))
                 throw new DirectoryNotFoundException($"找不到 Embeetle 运行资源目录 {directory}。");
             byte[] path = Encoding.UTF8.GetBytes(directory);
-            if (OnWebThread(() => InitializeWithFont(path, (uint)path.Length, MeasureFontCallback, IntPtr.Zero)) == 0)
+            if (OnWebThread(() => InitializeRuntime(path)) == 0)
                 throw new InvalidOperationException("Embeetle 无法初始化 Player 运行时。");
             initialized = true;
 #endif
+        }
+
+        private static bool IsCompatibleAbi(uint abi)
+        {
+#if UNITY_EDITOR_OSX || (UNITY_STANDALONE_OSX && !UNITY_EDITOR)
+            return abi == 7 || abi == EmbeetleNative.ExpectedAbiVersion;
+#else
+            return abi == EmbeetleNative.ExpectedAbiVersion;
+#endif
+        }
+
+        private static int InitializeRuntime(byte[] path)
+        {
+            int result = InitializeWithFont(path, (uint)path.Length, MeasureFontCallback, IntPtr.Zero);
+#if EMBEETLE_ASYNC_SCHEDULER
+            if (result == 1)
+                InitializeScheduler();
+#endif
+            return result;
         }
 
 #if UNITY_EDITOR
@@ -246,14 +298,14 @@ namespace Embeetle.Unity
             if (!Directory.Exists(directory))
                 throw new DirectoryNotFoundException($"找不到 Embeetle 运行资源目录 {directory}。");
             uint abi = library.Bind<GetAbiVersionExport>("Embeetle_GetAbiVersion")();
-            if (abi != EmbeetleNative.ExpectedAbiVersion)
+            if (!IsCompatibleAbi(abi))
                 throw new InvalidOperationException($"Embeetle ABI 为 {abi}，期望 {EmbeetleNative.ExpectedAbiVersion}。");
 
             exports = new EditorExports(library);
             try
             {
                 byte[] path = Encoding.UTF8.GetBytes(directory);
-                if (OnWebThread(() => InitializeWithFont(path, (uint)path.Length, MeasureFontCallback, IntPtr.Zero)) == 0)
+                if (OnWebThread(() => InitializeRuntime(path)) == 0)
                     throw new InvalidOperationException("Embeetle 无法初始化 Editor 运行时。");
                 initialized = true;
                 return abi;
@@ -270,7 +322,7 @@ namespace Embeetle.Unity
         {
             if (!initialized)
                 return;
-            if (OnWebThread(Shutdown) != 1)
+            if (OnWebThread(ShutdownRuntime) != 1)
                 throw new InvalidOperationException("Embeetle 页面仍在关闭，动态库保持加载。");
 
             StopWebThread();
@@ -278,12 +330,23 @@ namespace Embeetle.Unity
             exports = null;
         }
 
+        private static int ShutdownRuntime()
+        {
+            int result = Shutdown();
+#if EMBEETLE_ASYNC_SCHEDULER
+            if (result == 1)
+                StopScheduler();
+#endif
+            return result;
+        }
+
         private static void StopWebThread()
         {
             if (webThread == null)
                 return;
             operation = WebOperation.Stop;
-            webWork.Set();
+            Volatile.Write(ref operationPending, 1);
+            SignalWebThread();
             webThread.Join();
             webThread = null;
         }
@@ -292,6 +355,11 @@ namespace Embeetle.Unity
         private static void StartWebThread()
         {
             unityThreadId = Thread.CurrentThread.ManagedThreadId;
+#if EMBEETLE_ASYNC_SCHEDULER
+            unityContext = SynchronizationContext.Current ?? throw new InvalidOperationException("Embeetle 需要从 Unity 主线程启动。");
+            lock (fontState)
+                fontServicePosted = false;
+#endif
             // LibWeb 的 JS 和布局递归需要自己的栈，不能依赖 Unity Player 主线程的栈大小。
             webThread = new Thread(WebLoop, WebThreadStackBytes)
             {
@@ -313,7 +381,18 @@ namespace Embeetle.Unity
         {
             while (true)
             {
-                webWork.WaitOne();
+#if EMBEETLE_ASYNC_SCHEDULER
+                if (!Volatile.Read(ref eventLoopRunning))
+#endif
+                    webWork.WaitOne();
+                if (Interlocked.Exchange(ref operationPending, 0) == 0)
+                {
+#if EMBEETLE_ASYNC_SCHEDULER
+                    if (Volatile.Read(ref eventLoopRunning))
+                        RunScheduler();
+#endif
+                    continue;
+                }
                 if (operation == WebOperation.Stop)
                     return;
                 try
@@ -330,13 +409,10 @@ namespace Embeetle.Unity
                             operationResult = NativeSendPointer(operationPage, pointer.Type, pointer.X, pointer.Y, pointer.DeltaX, pointer.DeltaY);
                             break;
                         case WebOperation.Navigation:
-                            navigation = newWindow = null;
-                            if (takeSameWindow)
-                                ReadNavigation(operationPage, CaptureNavigationCallback, IntPtr.Zero);
-                            ReadNewWindow(operationPage, deliverNewWindow ? CaptureNewWindowCallback : null, IntPtr.Zero);
+                            PollNavigation(operationPage, takeSameWindow, deliverNewWindow);
                             break;
                         case WebOperation.Document:
-                            PollLoadedDocument(operationPage);
+                            loadedDocument = PollLoadedDocument(operationPage);
                             break;
                         case WebOperation.Snapshot:
                             operationResult = NativeRequestFullSnapshot(operationPage);
@@ -367,7 +443,8 @@ namespace Embeetle.Unity
             action = work;
             operationError = null;
             Volatile.Write(ref webDone, false);
-            webWork.Set();
+            Volatile.Write(ref operationPending, 1);
+            SignalWebThread();
             while (!Volatile.Read(ref webDone))
             {
                 if (!ProcessFontRequest())
@@ -379,13 +456,67 @@ namespace Embeetle.Unity
             return operationResult;
         }
 
+        private static void SignalWebThread()
+        {
+            webWork.Set();
+#if EMBEETLE_ASYNC_SCHEDULER
+            WakeScheduler();
+#endif
+        }
+
         internal static int SendPointer(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float deltaX, float deltaY) =>
             RunWebOperation(WebOperation.Pointer, page, input: new PointerRequest { Type = type, X = x, Y = y, DeltaX = deltaX, DeltaY = deltaY });
 
-        internal static int Tick() => RunWebOperation(WebOperation.Tick);
-        internal static int RequestFullSnapshot(IntPtr page) => RunWebOperation(WebOperation.Snapshot, page);
-        internal static int ClosePage(IntPtr page) => OnWebThread(() => NativeClosePage(page));
-        internal static int CloseAllPages() => OnWebThread(NativeCloseAllPages);
+        internal static int Tick()
+        {
+#if EMBEETLE_ASYNC_SCHEDULER
+            return ScheduleFrame();
+#else
+            return RunWebOperation(WebOperation.Tick);
+#endif
+        }
+
+        internal static int RequestFullSnapshot(IntPtr page)
+        {
+#if EMBEETLE_ASYNC_SCHEDULER
+            return QueueSnapshot(page);
+#else
+            return RunWebOperation(WebOperation.Snapshot, page);
+#endif
+        }
+
+        internal static void AcknowledgeAppliedFrame(IntPtr page, ulong version)
+        {
+#if EMBEETLE_ASYNC_SCHEDULER
+            AcknowledgeFrame(page, version);
+#endif
+        }
+
+        internal static int ClosePage(IntPtr page) => OnWebThread(() =>
+        {
+            int result = NativeClosePage(page);
+#if EMBEETLE_ASYNC_SCHEDULER
+            if (result == 1)
+            {
+                lock (hostedPages)
+                    hostedPages.Remove(page);
+            }
+#endif
+            return result;
+        });
+
+        internal static int CloseAllPages() => OnWebThread(() =>
+        {
+            int result = NativeCloseAllPages();
+#if EMBEETLE_ASYNC_SCHEDULER
+            if (result == 1)
+            {
+                lock (hostedPages)
+                    hostedPages.Clear();
+            }
+#endif
+            return result;
+        });
 
 #if UNITY_EDITOR
         [UnmanagedFunctionPointer(Cdecl)]
@@ -455,6 +586,12 @@ namespace Embeetle.Unity
             public readonly NativeClosePageExport NativeClosePage;
             public readonly NativeCloseAllPagesExport NativeCloseAllPages;
             public readonly ShutdownExport Shutdown;
+#if EMBEETLE_ASYNC_SCHEDULER
+            public readonly PumpEventsExport PumpEvents;
+            public readonly WakeEventsExport WakeEvents;
+            public readonly RequestFrameExport RequestFrame;
+            public readonly AcknowledgeFrameExport AcknowledgeFrame;
+#endif
 
             internal EditorExports(EmbeetleEditorLibrary library)
             {
@@ -474,6 +611,12 @@ namespace Embeetle.Unity
                 NativeClosePage = library.Bind<NativeClosePageExport>("Embeetle_ClosePage");
                 NativeCloseAllPages = library.Bind<NativeCloseAllPagesExport>("Embeetle_CloseAllPages");
                 Shutdown = library.Bind<ShutdownExport>("Embeetle_Shutdown");
+#if EMBEETLE_ASYNC_SCHEDULER
+                PumpEvents = library.Bind<PumpEventsExport>("Embeetle_PumpEvents");
+                WakeEvents = library.Bind<WakeEventsExport>("Embeetle_WakeEvents");
+                RequestFrame = library.Bind<RequestFrameExport>("Embeetle_RequestFrame");
+                AcknowledgeFrame = library.Bind<AcknowledgeFrameExport>("Embeetle_AcknowledgeFrame");
+#endif
             }
         }
 

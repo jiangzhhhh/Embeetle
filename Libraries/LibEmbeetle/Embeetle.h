@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define EMBEETLE_ABI_VERSION 7u
+#define EMBEETLE_ABI_VERSION 8u
 
 EMBEETLE_API uint32_t EMBEETLE_CALL Embeetle_GetAbiVersion(void);
 
@@ -71,8 +71,18 @@ EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_SendPointer(Embeetle_Page* page, uin
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_TakeNavigation(Embeetle_Page* page, Embeetle_UrlCallback callback, void* context);
 // 取走一个 _blank 链接请求。URL 只在回调期间有效。callback 为空时丢弃该请求。
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_TakeNewWindowRequest(Embeetle_Page* page, Embeetle_UrlCallback callback, void* context);
-// 非阻塞推进所有页面。回调同步发生在 Tick 内，缓冲区只在回调期间有效，回调内不可重入此 API。
+// 兼容同步宿主。非阻塞推进事件、请求并尝试发布一帧，无需回执。
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_Tick(void);
+// 异步宿主在 Web 线程推进事件。wait 非零时可阻塞，直到 I/O、定时器或 WakeEvents 就绪。
+// 请求帧后，完成的绘制增量通过回调交付。缓冲区只在回调期间有效，回调内不可重入 SDK。
+EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_PumpEvents(int32_t wait);
+// 唯一允许宿主从其他线程调用的调度入口。运行时关闭后为空操作。卸载 DLL 前仍须停止调用。
+EMBEETLE_API void EMBEETLE_CALL Embeetle_WakeEvents(void);
+// 在 Web 线程请求渲染机会。尚未开始的多个请求合并为一个。
+EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_RequestFrame(void);
+// 在 Web 线程确认宿主已完整应用该页的版本。确认前该页最多有一批在途。
+EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_AcknowledgeFrame(Embeetle_Page* page, uint64_t version);
+// 放弃旧在途批次，下一批从全量状态恢复。
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_RequestFullSnapshot(Embeetle_Page* page);
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_ClosePage(Embeetle_Page* page);
 // 清除所有页面和回调，用于宿主重载托管程序集。
