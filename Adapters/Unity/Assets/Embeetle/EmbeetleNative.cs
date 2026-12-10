@@ -9,7 +9,7 @@ namespace Embeetle.Unity
 {
     public static class EmbeetleNative
     {
-        public const uint ExpectedAbiVersion = 6;
+        public const uint ExpectedAbiVersion = 7;
 
         internal enum PointerEvent : uint { Down = 1, Up, Wheel, Cancel }
 
@@ -52,7 +52,8 @@ namespace Embeetle.Unity
 
         internal static bool SendPointer(IntPtr page, PointerEvent type, int x, int y, float wheelX, float wheelY) =>
             EmbeetleNativeRuntime.SendPointer(page, type, x, y, wheelX, wheelY) != 0;
-        internal static string TakeNavigation(IntPtr page) => EmbeetleNativeRuntime.TakeNavigation(page);
+        internal static (string Navigation, string NewWindow) TakeNavigationRequests(IntPtr page, bool sameWindow, bool hasNewWindowListener) =>
+            EmbeetleNativeRuntime.TakeNavigationRequests(page, sameWindow, hasNewWindowListener);
 
         internal static int Tick() => EmbeetleNativeRuntime.Tick();
         internal static int RequestFullSnapshot(IntPtr page) => EmbeetleNativeRuntime.RequestFullSnapshot(page);
@@ -82,7 +83,7 @@ namespace Embeetle.Unity
 
         internal static bool SendPointer(IntPtr page, PointerEvent type, int x, int y, float wheelX, float wheelY) =>
             throw Unsupported();
-        internal static string TakeNavigation(IntPtr page) => null;
+        internal static (string Navigation, string NewWindow) TakeNavigationRequests(IntPtr page, bool sameWindow, bool hasNewWindowListener) => default;
 
         internal static int Tick() => throw Unsupported();
 

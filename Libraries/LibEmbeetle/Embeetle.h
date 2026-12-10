@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define EMBEETLE_ABI_VERSION 6u
+#define EMBEETLE_ABI_VERSION 7u
 
 EMBEETLE_API uint32_t EMBEETLE_CALL Embeetle_GetAbiVersion(void);
 
@@ -69,6 +69,8 @@ typedef enum Embeetle_PointerEvent {
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_SendPointer(Embeetle_Page* page, uint32_t event, int32_t x, int32_t y, float wheel_x, float wheel_y);
 // 取走待处理的顶层 HTTP(S) GET 导航。回调内的 URL 仅在回调期间有效。
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_TakeNavigation(Embeetle_Page* page, Embeetle_UrlCallback callback, void* context);
+// 取走一个 _blank 链接请求。URL 只在回调期间有效。callback 为空时丢弃该请求。
+EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_TakeNewWindowRequest(Embeetle_Page* page, Embeetle_UrlCallback callback, void* context);
 // 非阻塞推进所有页面。回调同步发生在 Tick 内，缓冲区只在回调期间有效，回调内不可重入此 API。
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_Tick(void);
 EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_RequestFullSnapshot(Embeetle_Page* page);

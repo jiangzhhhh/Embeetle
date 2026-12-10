@@ -53,7 +53,44 @@ internal static class PaintOutputSmoke
         RunOnWebThread(library, resources, VerifyPaint);
         RunOnWebThread(library, resources, VerifyNetwork);
         RunOnWebThread(library, resources, VerifyHostFont);
-        Console.WriteLine("PASS direct SDK shutdown and unload four times in one process");
+        RunOnWebThread(library, resources, VerifyNewWindowNavigation);
+        Console.WriteLine("PASS direct SDK shutdown and unload five times in one process");
+    }
+
+    private static void VerifyNewWindowNavigation(PageRuntime runtime)
+    {
+        nint page = runtime.OpenHtml("""
+            <!doctype html><base href="/news/"><style>
+            a{position:absolute;left:10px;width:180px;height:40px;line-height:40px}
+            #same{top:10px}#blank{top:70px}
+            </style>
+            <a id="same" href="same" target="_self">SAME</a>
+            <a id="blank" href="article?id=2#head" target="_BLANK">BLANK</a>
+            <script>document.getElementById('blank').onclick = event => event.currentTarget.textContent = 'CLICKED';</script>
+            """);
+        try
+        {
+            runtime.WaitFor(() => runtime.HasText("BLANK"));
+            runtime.Pointer(page, 1, 35, 30);
+            runtime.Pointer(page, 2, 35, 30);
+            string? same = null;
+            runtime.WaitFor(() => (same = runtime.TakeNavigation(page)) != null);
+            Require(same == "https://paint-test.invalid/news/same", $"Unexpected same-window URL: {same}");
+            Require(runtime.TakeNewWindow(page) == null, "_self also requested a new window");
+
+            runtime.Pointer(page, 1, 35, 90);
+            runtime.Pointer(page, 2, 35, 90);
+            runtime.WaitFor(() => runtime.HasText("CLICKED"));
+            string? popup = runtime.TakeNewWindow(page);
+            Require(popup == "https://paint-test.invalid/news/article?id=2#head", $"Clicked _blank link, expected new-window URL, got {popup ?? "no request"}");
+            Require(runtime.TakeNewWindow(page) == null, "New-window request was delivered twice");
+            Require(runtime.TakeNavigation(page) == null, "_blank changed the source window");
+        }
+        finally
+        {
+            runtime.Close(page);
+        }
+        Console.WriteLine("PASS _blank publishes one resolved URL to the host while _self stays on the existing navigation path");
     }
 
     private static void VerifyWebStorage(PageRuntime runtime)
@@ -333,6 +370,10 @@ internal static class PaintOutputSmoke
         private delegate void DocumentCallback(nint context, nint url, uint urlLength, nint title, uint titleLength);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int ReadParsedDocument(nint page, DocumentCallback callback, nint context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void UrlCallback(nint context, nint url, uint urlLength);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ReadNavigation(nint page, UrlCallback callback, nint context);
 
         private readonly OpenNative openUrl;
         private readonly OpenResponse openResponse;
@@ -341,16 +382,17 @@ internal static class PaintOutputSmoke
         private readonly SendPointer sendPointer;
         private readonly ReadResponse readResponse;
         private readonly ReadParsedDocument readDocument;
+        private readonly ReadNavigation readNavigation;
+        private readonly ReadNavigation? readNewWindow;
         private readonly BatchCallback captureBatch;
         private readonly List<(ulong BaseVersion, ulong Version, byte[] Bytes)> pending = new();
 
         internal readonly Dictionary<string, Widget> Widgets = new();
         internal ulong Version { get; private set; }
-
         internal PageRuntime(nint library, string resources)
         {
             T Bind<T>(string name) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, "Embeetle_" + name));
-            Require(Bind<Abi>("GetAbiVersion")() == 6, "Unexpected SDK ABI");
+            Require(Bind<Abi>("GetAbiVersion")() == 7, "Unexpected SDK ABI");
             openUrl = Bind<OpenNative>("CreatePageFromUrl");
             openResponse = Bind<OpenResponse>("CreatePageFromResponse");
             closePage = Bind<PageAction>("ClosePage");
@@ -360,6 +402,9 @@ internal static class PaintOutputSmoke
             sendPointer = Bind<SendPointer>("SendPointer");
             readResponse = Bind<ReadResponse>("GetHttpResponse");
             readDocument = Bind<ReadParsedDocument>("GetParsedDocument");
+            readNavigation = Bind<ReadNavigation>("TakeNavigation");
+            if (NativeLibrary.TryGetExport(library, "Embeetle_TakeNewWindowRequest", out nint newWindowExport))
+                readNewWindow = Marshal.GetDelegateForFunctionPointer<ReadNavigation>(newWindowExport);
             captureBatch = CaptureBatch;
             byte[] directory = Encoding.UTF8.GetBytes(resources);
             int initialized = Bind<InitializeWithFont>("InitializeWithFont")(directory, (uint)directory.Length, hostFont, 0);
@@ -409,6 +454,16 @@ internal static class PaintOutputSmoke
 
         internal void Pointer(nint page, uint type, int x, int y, float scroll = 0) =>
             Require(sendPointer(page, type, x, y, 0, scroll) == 1, "Could not send pointer input");
+
+        internal string? TakeNavigation(nint page) => ReadUrl(page, readNavigation);
+        internal string? TakeNewWindow(nint page) => ReadUrl(page, readNewWindow);
+
+        private static string? ReadUrl(nint page, ReadNavigation? read)
+        {
+            string? address = null;
+            read?.Invoke(page, (_, url, length) => address = Marshal.PtrToStringUTF8(url, checked((int)length)), 0);
+            return address;
+        }
 
         internal Document ReadDocument(nint page)
         {

@@ -654,14 +654,6 @@ void Element::follow_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTML:
     // 6. Let noopener be the result of getting an element's noopener with subject, urlRecord, and targetAttributeValue.
     auto noopener = get_an_elements_noopener(*url_record, target_attribute_value);
 
-    // 7. Let targetNavigable be the first return value of applying the rules for choosing a navigable given
-    //    targetAttributeValue, subject's node navigable, and noopener.
-    auto target_navigable = document().navigable()->choose_a_navigable(target_attribute_value, noopener).navigable;
-
-    // 8. If targetNavigable is null, then return.
-    if (!target_navigable)
-        return;
-
     // 9. Let urlString be the result of applying the URL serializer to urlRecord.
     auto url_string = url_record->serialize();
 
@@ -674,12 +666,23 @@ void Element::follow_the_hyperlink(Optional<Utf16String> hyperlink_suffix, HTML:
         url_string_with_suffix = url_string_builder.to_string();
     }
 
-    // 11. Navigate targetNavigable to urlString using subject's node document, with referrerPolicy set to subject's
-    //     hyperlink referrer policy, userInvolvement set to userInvolvement, and sourceElement set to subject.
     auto url = url_string_with_suffix.has_value()
         ? URL::Parser::basic_parse(url_string_with_suffix->utf16_view())
         : URL::Parser::basic_parse(url_string);
     VERIFY(url.has_value());
+
+    // 7. Let targetNavigable be the first return value of applying the rules for choosing a navigable given
+    //    targetAttributeValue, subject's node navigable, and noopener.
+    // 嵌入宿主接管 _blank 时需要包含图像坐标等后缀的最终目标地址。
+    auto* host_window_destination = target_attribute_value.equals_ignoring_ascii_case(u"_blank"sv) ? &url.value() : nullptr;
+    auto target_navigable = document().navigable()->choose_a_navigable(target_attribute_value, noopener, HTML::ActivateTab::Yes, {}, host_window_destination).navigable;
+
+    // 8. If targetNavigable is null, then return.
+    if (!target_navigable)
+        return;
+
+    // 11. Navigate targetNavigable to urlString using subject's node document, with referrerPolicy set to subject's
+    //     hyperlink referrer policy, userInvolvement set to userInvolvement, and sourceElement set to subject.
     MUST(target_navigable->navigate({ .url = url.release_value(), .source_document = document(), .referrer_policy = hyperlink_referrer_policy(), .user_involvement = user_involvement, .source_element = this }));
 }
 

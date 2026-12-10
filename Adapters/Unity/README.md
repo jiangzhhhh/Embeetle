@@ -21,15 +21,25 @@ Windows 会在 Editor 进程内保留已经初始化的 OpenSSL 共享库。Embe
 
 ## 加载 QQ 首页
 
-构建完整的 ABI 6 SDK，并在 `Embeetle Window` 的 Inspector 点 **加载 SDK**。把初始 URL 改为 `qq.com`，再点 **打开**。LibWeb 通过进程内网络模块获取主文档和子资源，按 1440 × 810 CSS 像素计算布局。Unity 将首帧和滚动后的绘制记录增量应用到 uGUI，并按 Game View 大小缩放。Inspector 会显示最终 URL、文档标题、HTTP 状态和呈现版本。
+构建完整的 ABI 7 SDK，并在 `Embeetle Window` 的 Inspector 点 **加载 SDK**。把初始 URL 改为 `qq.com`，再点 **打开**。LibWeb 通过进程内网络模块获取主文档和子资源，按 1440 × 810 CSS 像素计算布局。Unity 将首帧和滚动后的绘制记录增量应用到 uGUI，并按 Game View 大小缩放。Inspector 会显示最终 URL、文档标题、HTTP 状态和呈现版本。
 
-鼠标主键和滚轮交给 LibWeb 处理，页面可监听 `click`、`wheel`、`scroll`。滚动和脚本修改后的图元通过同一版本化协议更新。普通同窗口 HTTP(S) GET 链接重新进入 Embeetle 的 URL 加载入口。子框架、独立弹窗和输入法仍需接入。
+鼠标主键和滚轮交给 LibWeb 处理，页面可监听 `click`、`wheel`、`scroll`。滚动和脚本修改后的图元通过同一版本化协议更新。普通同窗口 HTTP(S) GET 链接重新进入 Embeetle 的 URL 加载入口。子框架和输入法仍需接入。
+
+在源窗口订阅 `NewWindowRequested` 即可接管 `target="_blank"` 的 HTTP(S) 链接。委托在 Unity 主线程收到 LibWeb 解析后的绝对 URI，可以创建窗口、复用窗口或忽略请求。无人订阅时，源窗口保留当前页面。
+
+```csharp
+sourceWindow.NewWindowRequested += uri =>
+{
+    EmbeetleWindow window = Instantiate(windowPrefab, windowParent);
+    window.Open(uri.AbsoluteUri);
+};
+```
 
 纯色矩形、统一圆角和水平文字可从 LibWeb 绘制记录直接导出。uGUI 按记录顺序显示，并为矩形裁剪建立遮罩。需要图片、渐变或复杂合成的画面目前使用 DOM 预览路径，QQ 首页属于这一类。`sample://dom-css-sampler` 继续提供 CSS 动画和增量演示。
 
 ## Unity Player 接入
 
-Windows x64 把 ABI 6 的 `Embeetle.dll` 和相邻 DLL 一起放入 `Assets/Plugins/x86_64`。macOS 把同架构的 `libEmbeetle.dylib` 和依赖放入 `Assets/Plugins/macOS`。原生插件只启用对应的 Standalone 平台及 CPU，关闭 Editor 兼容性，由 Loader 手动加载。把 `Base/res` 中除 `fonts` 外的资源放到 `Assets/StreamingAssets/Embeetle/res`，供 Player 和 Editor 读取。
+Windows x64 把 ABI 7 的 `Embeetle.dll` 和相邻 DLL 一起放入 `Assets/Plugins/x86_64`。macOS 把同架构的 `libEmbeetle.dylib` 和依赖放入 `Assets/Plugins/macOS`。原生插件只启用对应的 Standalone 平台及 CPU，关闭 Editor 兼容性，由 Loader 手动加载。把 `Base/res` 中除 `fonts` 外的资源放到 `Assets/StreamingAssets/Embeetle/res`，供 Player 和 Editor 读取。
 
 LibWeb 通过宿主字体回调拿到用来计算宽度和换行的字形度量。字形度量与 uGUI `Text` 使用同一个 Unity 动态 `Font`，字号按相同规则取整。页面字体文件加载在嵌入 SDK 中关闭，CSS 字体族统一映射到 Unity 选择的宿主字体。网页中的粗体和斜体由 Unity `FontStyle` 处理。
 

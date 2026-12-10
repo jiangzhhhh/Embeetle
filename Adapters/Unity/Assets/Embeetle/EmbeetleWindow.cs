@@ -162,6 +162,8 @@ namespace Embeetle.Unity
         public int PendingBatchCount => session?.PendingCount ?? 0;
         public bool LastCallbackOnWorker { get; private set; }
         public event Action<Uri> NavigationRequested;
+        // 在 Unity 主线程通知宿主。宿主可创建窗口、复用窗口或忽略此请求。
+        public event Action<Uri> NewWindowRequested;
 
         public GameObject FindWidget(string id) => widgets.TryGetValue(id, out Widget widget) ? widget.Rect.gameObject : null;
 
@@ -184,7 +186,7 @@ namespace Embeetle.Unity
             if (!EmbeetleDllLoader.LoadedAbiVersion.HasValue)
                 return;
 #endif
-            if (openOnStart && !IsOpen)
+            if (openOnStart && session == null)
                 Open(initialUrl);
         }
 
@@ -218,14 +220,8 @@ namespace Embeetle.Unity
                         batch.Release();
                     }
                 }
-                if (session.IsInteractive && (session.IsRemote || NavigationRequested != null) &&
-                    session.TakeNavigation() is string address && TryParseWebAddress(address, out Uri destination))
-                {
-                    if (NavigationRequested != null)
-                        NavigationRequested(destination);
-                    else
-                        Open(destination.AbsoluteUri);
-                }
+                if (session.IsInteractive)
+                    DispatchNavigation();
             }
             catch (Exception error)
             {
@@ -233,6 +229,22 @@ namespace Embeetle.Unity
                 ReportError(error.Message);
                 Debug.LogException(error, this);
             }
+        }
+
+        private void DispatchNavigation()
+        {
+            var source = session;
+            var (navigation, newWindow) = source.TakeNavigationRequests(source.IsRemote || NavigationRequested != null, NewWindowRequested != null);
+            if (newWindow != null && TryParseWebAddress(newWindow, out Uri newWindowUrl))
+                NewWindowRequested?.Invoke(newWindowUrl);
+
+            // 新窗口委托也可以关闭或替换源页面。
+            if (session != source || navigation == null || !TryParseWebAddress(navigation, out Uri destination))
+                return;
+            if (NavigationRequested != null)
+                NavigationRequested(destination);
+            else
+                Open(destination.AbsoluteUri);
         }
 
         public bool Open(string url)

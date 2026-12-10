@@ -20,6 +20,7 @@ namespace Embeetle.Unity
         private const int WebThreadStackBytes = 8 * 1024 * 1024;
         private static readonly byte[] HtmlMime = Encoding.UTF8.GetBytes("text/html; charset=utf-8");
         private static readonly UrlCallback CaptureNavigationCallback = CaptureNavigation;
+        private static readonly UrlCallback CaptureNewWindowCallback = CaptureNewWindow;
         private static readonly DocumentCallback CaptureDocumentCallback = CaptureDocument;
         private static readonly FontMetricsCallback MeasureFontCallback = MeasureFont;
         private enum WebOperation { Action, Tick, Pointer, Navigation, Document, Snapshot, Stop }
@@ -54,7 +55,8 @@ namespace Embeetle.Unity
         private static int operationResult;
         private static IntPtr operationPage;
         private static PointerRequest pointer;
-        private static string navigation;
+        private static bool takeSameWindow, deliverNewWindow;
+        private static string navigation, newWindow;
         private static string documentUrl, documentTitle;
         private static EmbeetleNative.LoadedDocument? loadedDocument;
         private static int unityThreadId;
@@ -178,11 +180,13 @@ namespace Embeetle.Unity
             return OnWebThread(() => NativeIsCssPropertySupported(bytes, (uint)bytes.Length)) != 0;
         }
 
-        internal static string TakeNavigation(IntPtr page)
+        internal static (string Navigation, string NewWindow) TakeNavigationRequests(IntPtr page, bool sameWindow, bool hasNewWindowListener)
         {
+            takeSameWindow = sameWindow;
+            deliverNewWindow = hasNewWindowListener;
             RunWebOperation(WebOperation.Navigation, page);
-            string result = navigation;
-            navigation = null;
+            var result = (navigation, newWindow);
+            navigation = newWindow = null;
             return result;
         }
 
@@ -190,6 +194,12 @@ namespace Embeetle.Unity
         private static void CaptureNavigation(IntPtr context, IntPtr url, uint length)
         {
             navigation = DecodeUtf8(url, length);
+        }
+
+        [AOT.MonoPInvokeCallback(typeof(UrlCallback))]
+        private static void CaptureNewWindow(IntPtr context, IntPtr url, uint length)
+        {
+            newWindow = DecodeUtf8(url, length);
         }
 
         [AOT.MonoPInvokeCallback(typeof(DocumentCallback))]
@@ -320,8 +330,10 @@ namespace Embeetle.Unity
                             operationResult = NativeSendPointer(operationPage, pointer.Type, pointer.X, pointer.Y, pointer.DeltaX, pointer.DeltaY);
                             break;
                         case WebOperation.Navigation:
-                            navigation = null;
-                            ReadNavigation(operationPage, CaptureNavigationCallback, IntPtr.Zero);
+                            navigation = newWindow = null;
+                            if (takeSameWindow)
+                                ReadNavigation(operationPage, CaptureNavigationCallback, IntPtr.Zero);
+                            ReadNewWindow(operationPage, deliverNewWindow ? CaptureNewWindowCallback : null, IntPtr.Zero);
                             break;
                         case WebOperation.Document:
                             PollLoadedDocument(operationPage);
@@ -437,6 +449,7 @@ namespace Embeetle.Unity
             public readonly NativeIsCssPropertySupportedExport NativeIsCssPropertySupported;
             public readonly NativeSendPointerExport NativeSendPointer;
             public readonly ReadNavigationExport ReadNavigation;
+            public readonly ReadNavigationExport ReadNewWindow;
             public readonly NativeTickExport NativeTick;
             public readonly NativeRequestFullSnapshotExport NativeRequestFullSnapshot;
             public readonly NativeClosePageExport NativeClosePage;
@@ -455,6 +468,7 @@ namespace Embeetle.Unity
                 NativeIsCssPropertySupported = library.Bind<NativeIsCssPropertySupportedExport>("Embeetle_IsCssPropertySupported");
                 NativeSendPointer = library.Bind<NativeSendPointerExport>("Embeetle_SendPointer");
                 ReadNavigation = library.Bind<ReadNavigationExport>("Embeetle_TakeNavigation");
+                ReadNewWindow = library.Bind<ReadNavigationExport>("Embeetle_TakeNewWindowRequest");
                 NativeTick = library.Bind<NativeTickExport>("Embeetle_Tick");
                 NativeRequestFullSnapshot = library.Bind<NativeRequestFullSnapshotExport>("Embeetle_RequestFullSnapshot");
                 NativeClosePage = library.Bind<NativeClosePageExport>("Embeetle_ClosePage");
@@ -482,6 +496,7 @@ namespace Embeetle.Unity
         private static int NativeIsCssPropertySupported(byte[] name, uint length) => exports.NativeIsCssPropertySupported(name, length);
         private static int NativeSendPointer(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY) => exports.NativeSendPointer(page, type, x, y, wheelX, wheelY);
         private static int ReadNavigation(IntPtr page, UrlCallback callback, IntPtr context) => exports.ReadNavigation(page, callback, context);
+        private static int ReadNewWindow(IntPtr page, UrlCallback callback, IntPtr context) => exports.ReadNewWindow(page, callback, context);
         private static int NativeTick() => exports.NativeTick();
         private static int NativeRequestFullSnapshot(IntPtr page) => exports.NativeRequestFullSnapshot(page);
         private static int NativeClosePage(IntPtr page) => exports.NativeClosePage(page);
@@ -521,6 +536,9 @@ namespace Embeetle.Unity
 
         [DllImport(Library, EntryPoint = "Embeetle_TakeNavigation", CallingConvention = Cdecl)]
         private static extern int ReadNavigation(IntPtr page, UrlCallback callback, IntPtr context);
+
+        [DllImport(Library, EntryPoint = "Embeetle_TakeNewWindowRequest", CallingConvention = Cdecl)]
+        private static extern int ReadNewWindow(IntPtr page, UrlCallback callback, IntPtr context);
 
         [DllImport(Library, EntryPoint = "Embeetle_Tick", CallingConvention = Cdecl)]
         private static extern int NativeTick();

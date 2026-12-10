@@ -106,6 +106,21 @@ public:
 
     Optional<String> take_navigation() { return exchange(m_pending_navigation, {}); }
 
+    virtual bool page_did_request_host_window(URL::URL const& url) override
+    {
+        if (!url.scheme().is_one_of("http"sv, "https"sv))
+            return false;
+        m_new_window_requests.enqueue(url.to_string());
+        return true;
+    }
+
+    Optional<String> take_new_window_request()
+    {
+        if (m_new_window_requests.is_empty())
+            return {};
+        return m_new_window_requests.dequeue();
+    }
+
     bool is_waiting_for_response() const { return m_navigation_fetch.ptr() != nullptr; }
     bool network_load_failed() const { return m_network_load_failed; }
     u32 http_status() const { return m_http_status; }
@@ -146,6 +161,7 @@ private:
     NonnullRefPtr<Gfx::PaletteImpl> m_palette;
     Queue<Web::QueuedInputEvent> m_input_events;
     Optional<String> m_pending_navigation;
+    Queue<String> m_new_window_requests;
     GC::Ptr<Web::Page> m_page;
     GC::Ptr<Web::Fetch::Infrastructure::FetchController> m_navigation_fetch;
     u32 m_http_status { 0 };
@@ -783,6 +799,22 @@ int32_t EMBEETLE_CALL Embeetle_TakeNavigation(Embeetle_Page* page, Embeetle_UrlC
     runtime->busy = true;
     ScopeGuard clear_busy = [] { runtime->busy = false; };
     callback(context, url->bytes_as_string_view().characters_without_null_termination(), url->bytes_as_string_view().length());
+    return 1;
+}
+
+int32_t EMBEETLE_CALL Embeetle_TakeNewWindowRequest(Embeetle_Page* page, Embeetle_UrlCallback callback, void* context)
+{
+    if (!can_use_runtime() || !runtime->pages.contains(page))
+        return 0;
+    auto url = page->client->take_new_window_request();
+    if (!url.has_value())
+        return 0;
+    if (callback) {
+        runtime->busy = true;
+        ScopeGuard clear_busy = [] { runtime->busy = false; };
+        auto bytes = url->bytes_as_string_view();
+        callback(context, bytes.characters_without_null_termination(), bytes.length());
+    }
     return 1;
 }
 

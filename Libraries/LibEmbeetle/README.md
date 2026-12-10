@@ -2,7 +2,9 @@
 
 桌面 SDK 由 Embeetle 动态库及相邻依赖组成。宿主把 URL 交给 `Embeetle_CreatePageFromUrl`，LibWeb 通过注入的进程内 `EmbeetleNet` 加载主文档和子资源。SDK 构建保留 Web 数据编解码，排除浏览器的跨进程传输实现。
 
-ABI 6 通过 `Embeetle_InitializeWithFont` 注册宿主的字形和行度量回调。回调可在 Web 和布局线程上执行。Unity 实现在主线程读取 `Font` 的度量，uGUI 使用相同的字体绘制。SDK 禁用网页字体文件的加载和 TTF、WOFF、WOFF2 文件解析。
+SDK 通过 `Embeetle_InitializeWithFont` 注册宿主的字形和行度量回调。回调可在 Web 和布局线程上执行。Unity 实现在主线程读取 `Font` 的度量，uGUI 使用相同的字体绘制。SDK 禁用网页字体文件的加载和 TTF、WOFF、WOFF2 文件解析。
+
+ABI 7 新增 `Embeetle_TakeNewWindowRequest`。宿主在 Web 执行线程取走一条 `_blank` 链接请求，再自行决定如何打开目标 URL。
 
 Web Storage 由 SDK 运行时在进程内持有。`localStorage` 在该运行时内按源共享，`sessionStorage` 随 SDK 创建的页面生命周期管理。媒体源无法播放时会向页面报告错误，标准 `<video poster>` 仍可作为图片绘制。
 

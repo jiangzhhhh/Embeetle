@@ -92,7 +92,8 @@ namespace Embeetle.Unity
         internal bool SendPointer(EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY) =>
             EmbeetleNative.SendPointer(page, type, x, y, wheelX, wheelY);
 
-        internal string TakeNavigation() => EmbeetleNative.TakeNavigation(page);
+        internal (string Navigation, string NewWindow) TakeNavigationRequests(bool sameWindow, bool hasNewWindowListener) =>
+            EmbeetleNative.TakeNavigationRequests(page, sameWindow, hasNewWindowListener);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetForPlay() => CloseAll();

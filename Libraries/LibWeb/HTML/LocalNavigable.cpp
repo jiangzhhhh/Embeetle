@@ -1299,7 +1299,7 @@ Optional<LocalNavigable::NavigationParkedForPopulation> LocalNavigable::take_nav
 }
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#the-rules-for-choosing-a-navigable
-LocalNavigable::ChosenNavigable LocalNavigable::choose_a_navigable(Utf16View name, TokenizedFeature::NoOpener no_opener, ActivateTab activate_tab, Optional<TokenizedFeature::Map const&> window_features)
+LocalNavigable::ChosenNavigable LocalNavigable::choose_a_navigable(Utf16View name, TokenizedFeature::NoOpener no_opener, ActivateTab activate_tab, Optional<TokenizedFeature::Map const&> window_features, URL::URL const* hyperlink_destination)
 {
     // 1. Let chosen be null.
     GC::Ptr<Navigable> chosen;
@@ -1359,6 +1359,13 @@ LocalNavigable::ChosenNavigable LocalNavigable::choose_a_navigable(Utf16View nam
         else if (has_flag(sandboxing_flag_set, SandboxingFlagSet::SandboxedAuxiliaryNavigation)) {
             // FIXME: The user agent may report to a developer console that a popup has been blocked.
             dbgln("Pop-up blocked!");
+        }
+
+        // 宿主异步创建独立窗口，无法继承源文档的 sandbox 限制。
+        else if (hyperlink_destination && !has_flag(sandboxing_flag_set, SandboxingFlagSet::SandboxPropagatesToAuxiliaryBrowsingContexts)
+            && page().client().page_did_request_host_window(*hyperlink_destination)) {
+            if (auto window = active_window())
+                window->consume_user_activation();
         }
 
         // --> If the user agent has been configured such that in this instance it will create a new top-level traversable
