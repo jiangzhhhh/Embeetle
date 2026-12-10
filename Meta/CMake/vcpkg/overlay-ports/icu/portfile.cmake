@@ -16,6 +16,7 @@ vcpkg_extract_source_archive(SOURCE_PATH
         mh-darwin.patch
         mh-mingw.patch
         mh-msys-msvc.patch
+        pkgdata-install-target-archive.patch
         subdirs.patch
         vcpkg-cross-data.patch
         remove-unused-data.patch # Ladybird: leave the charset converters and StringPrep profiles out of the data.
@@ -30,6 +31,9 @@ vcpkg_list(SET BUILD_OPTIONS)
 if(VCPKG_TARGET_IS_EMSCRIPTEN)
     vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras icu_cv_host_frag=mh-linux)
     vcpkg_list(APPEND BUILD_OPTIONS "\"PKGDATA_OPTS=--without-assembly -O ../data/icupkg.inc\"")
+elseif(CMAKE_HOST_WIN32 AND VCPKG_TARGET_IS_ANDROID)
+    # Windows 的 pkgdata 用反斜杠拼接 uconv 资源路径，Bash 会将其解释为转义。
+    vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras)
 elseif(VCPKG_TARGET_IS_UWP)
     vcpkg_list(APPEND CONFIGURE_OPTIONS --disable-extras ac_cv_func_tzset=no ac_cv_func__tzset=no)
     string(APPEND VCPKG_C_FLAGS " -DU_PLATFORM_HAS_WINUWP_API=1")

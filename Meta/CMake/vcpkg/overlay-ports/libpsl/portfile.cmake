@@ -27,6 +27,12 @@ if(RUNTIME_OPTIONS STREQUAL "")
     message(FATAL_ERROR "At least one of libidn2 and libicu should be selected.")
 endif()
 
+if(VCPKG_HOST_IS_WINDOWS AND VCPKG_TARGET_IS_ANDROID)
+    # Meson 在构建主机上运行生成版权日期的 C 程序，Android 库仍由 NDK 编译。
+    set(VCPKG_MESON_NATIVE_FILE "${CURRENT_BUILDTREES_DIR}/libpsl-native.ini")
+    file(WRITE "${VCPKG_MESON_NATIVE_FILE}" "[binaries]\nc = 'cl'\nar = 'lib'\n")
+endif()
+
 vcpkg_configure_meson(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS

@@ -32,4 +32,6 @@ cmake -P Libraries/LibEmbeetle/BuildMacOS.cmake
 
 入口 `libEmbeetle.dylib` 和依赖位于 `Build/embeetle-macos/sdk`。用 `cmake -DVCPKG_ROOT=/path/to/vcpkg -P Libraries/LibEmbeetle/BuildMacOS.cmake` 可指定 vcpkg。脚本沿用 Release 预设的本机架构，重写包内依赖路径并重新签名。这个目录可以整体交给 Unity 的 DLL Loader。
 
+Android 嵌入式构建使用 `-DCMAKE_SYSTEM_NAME=Android -DEMBEETLE_BUILD_SDK=ON -DENABLE_GUI_TARGETS=OFF`，默认将 NDK 的 libc++ 静态链接到 `libEmbeetle.so`。ARM64 编译冒烟使用 Android API 30 和 Rust 目标 `aarch64-linux-android`。
+
 C ABI 由 [Embeetle.h](Embeetle.h) 定义。Unity Editor 在当前进程加载 SDK 并检查 ABI，Editor 和 Player 都通过各自进程内的 Web 线程调用 SDK。[Unity 绑定](../../Adapters/Unity/Assets/Embeetle/EmbeetleNative.cs)

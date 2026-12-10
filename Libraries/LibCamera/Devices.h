@@ -37,7 +37,7 @@ private:
     void report(Vector<DeviceInfo>);
 
     Vector<DeviceInfo> m_devices;
-    bool m_watching { false };
+    [[maybe_unused]] bool m_watching { false };
     bool m_has_device_list { false };
 
     struct Listener final : public RefCounted<Listener> {

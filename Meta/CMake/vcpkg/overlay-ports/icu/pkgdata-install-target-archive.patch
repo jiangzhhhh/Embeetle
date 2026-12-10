@@ -1,0 +1,33 @@
+diff --git a/source/tools/pkgdata/pkgdata.cpp b/source/tools/pkgdata/pkgdata.cpp
+--- a/source/tools/pkgdata/pkgdata.cpp
++++ b/source/tools/pkgdata/pkgdata.cpp
+@@ -1167,15 +1167,18 @@ static int32_t pkg_installLibrary(const char *installDir, const char *targetDir, UBool noVersion) {
+ #ifdef CYGWINMSVC
+-    snprintf(cmd, sizeof(cmd), "cd %s && %s %s.lib %s",
+-            targetDir,
+-            pkgDataFlags[INSTALL_CMD],
+-            libFileNames[LIB_FILE],
+-            installDir
+-            );
+-    result = runCommand(cmd);
+-
+-    if (result != 0) {
+-        fprintf(stderr, "Error installing library. Failed command: %s\n", cmd);
+-        return result;
++    // Windows 宿主工具也会安装交叉编译出的归档。
++    if (uprv_strcmp(pkgDataFlags[A_EXT], "lib") == 0) {
++        snprintf(cmd, sizeof(cmd), "cd %s && %s %s.lib %s",
++                targetDir,
++                pkgDataFlags[INSTALL_CMD],
++                libFileNames[LIB_FILE],
++                installDir
++                );
++        result = runCommand(cmd);
++
++        if (result != 0) {
++            fprintf(stderr, "Error installing library. Failed command: %s\n", cmd);
++            return result;
++        }
+     }
+ #elif U_PLATFORM == U_PF_CYGWIN
+     snprintf(cmd, sizeof(cmd), "cd %s && %s %s %s",
