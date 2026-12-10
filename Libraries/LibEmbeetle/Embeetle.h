@@ -19,12 +19,9 @@
 extern "C" {
 #endif
 
-#define EMBEETLE_ABI_VERSION 8u
+#define EMBEETLE_ABI_VERSION 9u
 
 EMBEETLE_API uint32_t EMBEETLE_CALL Embeetle_GetAbiVersion(void);
-
-// name 为 UTF-8 字节，长度不含终止符。识别内建 CSS 属性时返回 1，其余返回 0。
-EMBEETLE_API int32_t EMBEETLE_CALL Embeetle_IsCssPropertySupported(char const* name, uint32_t length);
 
 typedef struct Embeetle_Page Embeetle_Page;
 typedef void(EMBEETLE_CALL* Embeetle_BatchCallback)(void* context, uint32_t page_id, uint64_t base_version, uint64_t version, uint8_t const* bytes, uint32_t length);

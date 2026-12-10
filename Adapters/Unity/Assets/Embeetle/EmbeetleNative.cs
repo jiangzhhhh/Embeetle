@@ -9,7 +9,7 @@ namespace Embeetle.Unity
 {
     public static class EmbeetleNative
     {
-        public const uint ExpectedAbiVersion = 8;
+        public const uint ExpectedAbiVersion = 9;
 
         internal enum PointerEvent : uint { Down = 1, Up, Wheel, Cancel }
 
@@ -66,7 +66,6 @@ namespace Embeetle.Unity
         internal static int CloseAllPages() => EmbeetleNativeRuntime.CloseAllPages();
 #endif
         public static uint GetAbiVersion() => EmbeetleNativeRuntime.GetAbiVersion();
-        public static bool IsCssPropertySupported(string name) => EmbeetleNativeRuntime.IsCssPropertySupported(name);
 #else
         private static PlatformNotSupportedException Unsupported() =>
             new PlatformNotSupportedException("Embeetle DLL Loader 支持 Windows 和 macOS Unity Editor。");
@@ -98,7 +97,6 @@ namespace Embeetle.Unity
 
         public static uint GetAbiVersion() => throw Unsupported();
 
-        public static bool IsCssPropertySupported(string name) => string.IsNullOrEmpty(name) ? false : throw Unsupported();
 #endif
     }
 }

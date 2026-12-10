@@ -439,14 +439,14 @@ internal static class PaintOutputSmoke
         {
             T Bind<T>(string name) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, "Embeetle_" + name));
             uint abi = Bind<Abi>("GetAbiVersion")();
-            Require(abi is 6 or 7 or 8, "Unexpected SDK ABI");
+            Require(abi is 6 or 7 or 8 or 9, "Unexpected SDK ABI");
             openUrl = Bind<OpenNative>("CreatePageFromUrl");
             openResponse = Bind<OpenResponse>("CreatePageFromResponse");
             closePage = Bind<PageAction>("ClosePage");
             closeAll = Bind<RuntimeAction>("CloseAllPages");
             tick = Bind<RuntimeAction>("Tick");
             shutdown = Bind<RuntimeAction>("Shutdown");
-            if (abi == 8)
+            if (abi is 8 or 9)
             {
                 requestFrame = Bind<RuntimeAction>("RequestFrame");
                 pumpEvents = Bind<PumpEvents>("PumpEvents");

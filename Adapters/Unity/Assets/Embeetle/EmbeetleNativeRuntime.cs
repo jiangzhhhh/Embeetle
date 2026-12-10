@@ -190,17 +190,6 @@ namespace Embeetle.Unity
 #endif
         }
 
-        internal static bool IsCssPropertySupported(string name)
-        {
-            if (string.IsNullOrEmpty(name))
-                return false;
-#if UNITY_EDITOR
-            EnsureInitialized();
-#endif
-            byte[] bytes = Encoding.UTF8.GetBytes(name);
-            return OnWebThread(() => NativeIsCssPropertySupported(bytes, (uint)bytes.Length)) != 0;
-        }
-
         internal static (string Navigation, string NewWindow) TakeNavigationRequests(IntPtr page, bool sameWindow, bool hasNewWindowListener)
         {
 #if EMBEETLE_ASYNC_SCHEDULER
@@ -545,9 +534,6 @@ namespace Embeetle.Unity
             EmbeetleNative.BatchCallback callback, IntPtr context);
 
         [UnmanagedFunctionPointer(Cdecl)]
-        private delegate int NativeIsCssPropertySupportedExport(byte[] name, uint length);
-
-        [UnmanagedFunctionPointer(Cdecl)]
         private delegate int NativeSendPointerExport(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY);
 
         [UnmanagedFunctionPointer(Cdecl)]
@@ -577,7 +563,6 @@ namespace Embeetle.Unity
             public readonly GetParsedDocumentExport GetParsedDocument;
             public readonly CreateSamplerExport CreateSampler;
             public readonly CreatePageFromResponseExport CreatePageFromResponse;
-            public readonly NativeIsCssPropertySupportedExport NativeIsCssPropertySupported;
             public readonly NativeSendPointerExport NativeSendPointer;
             public readonly ReadNavigationExport ReadNavigation;
             public readonly ReadNavigationExport ReadNewWindow;
@@ -602,7 +587,6 @@ namespace Embeetle.Unity
                 GetParsedDocument = library.Bind<GetParsedDocumentExport>("Embeetle_GetParsedDocument");
                 CreateSampler = library.Bind<CreateSamplerExport>("Embeetle_CreatePage");
                 CreatePageFromResponse = library.Bind<CreatePageFromResponseExport>("Embeetle_CreatePageFromResponse");
-                NativeIsCssPropertySupported = library.Bind<NativeIsCssPropertySupportedExport>("Embeetle_IsCssPropertySupported");
                 NativeSendPointer = library.Bind<NativeSendPointerExport>("Embeetle_SendPointer");
                 ReadNavigation = library.Bind<ReadNavigationExport>("Embeetle_TakeNavigation");
                 ReadNewWindow = library.Bind<ReadNavigationExport>("Embeetle_TakeNewWindowRequest");
@@ -636,7 +620,6 @@ namespace Embeetle.Unity
         private static IntPtr CreatePageFromResponse(uint pageId, uint width, uint height, byte[] url, uint urlLength,
             byte[] contentType, uint contentTypeLength, IntPtr csp, uint cspLength, byte[] html, uint length,
             EmbeetleNative.BatchCallback callback, IntPtr context) => exports.CreatePageFromResponse(pageId, width, height, url, urlLength, contentType, contentTypeLength, csp, cspLength, html, length, callback, context);
-        private static int NativeIsCssPropertySupported(byte[] name, uint length) => exports.NativeIsCssPropertySupported(name, length);
         private static int NativeSendPointer(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY) => exports.NativeSendPointer(page, type, x, y, wheelX, wheelY);
         private static int ReadNavigation(IntPtr page, UrlCallback callback, IntPtr context) => exports.ReadNavigation(page, callback, context);
         private static int ReadNewWindow(IntPtr page, UrlCallback callback, IntPtr context) => exports.ReadNewWindow(page, callback, context);
@@ -670,9 +653,6 @@ namespace Embeetle.Unity
         private static extern IntPtr CreatePageFromResponse(uint pageId, uint width, uint height, byte[] url, uint urlLength,
             byte[] contentType, uint contentTypeLength, IntPtr csp, uint cspLength, byte[] html, uint length,
             EmbeetleNative.BatchCallback callback, IntPtr context);
-
-        [DllImport(Library, EntryPoint = "Embeetle_IsCssPropertySupported", CallingConvention = Cdecl)]
-        private static extern int NativeIsCssPropertySupported(byte[] name, uint length);
 
         [DllImport(Library, EntryPoint = "Embeetle_SendPointer", CallingConvention = Cdecl)]
         private static extern int NativeSendPointer(IntPtr page, EmbeetleNative.PointerEvent type, int x, int y, float wheelX, float wheelY);
