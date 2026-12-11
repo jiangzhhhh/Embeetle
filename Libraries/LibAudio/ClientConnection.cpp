@@ -17,21 +17,32 @@ static constexpr u32 MINIMUM_RING_LATENCY_MS = 30;
 // The server captures in fragments of this length, so the pump need not look more often.
 static constexpr AK::Duration CAPTURE_PUMP_PERIOD = AK::Duration::from_milliseconds(20);
 
+#ifndef LADYBIRD_DISABLE_AUDIO_SERVER
 static NeverDestroyed<ClientConnection::TransportFactory> s_transport_factory;
+#endif
 static NeverDestroyed<RefPtr<ClientConnection>> s_connection;
 
-void ClientConnection::set_transport_factory(TransportFactory factory)
+void ClientConnection::set_transport_factory([[maybe_unused]] TransportFactory factory)
 {
+#ifndef LADYBIRD_DISABLE_AUDIO_SERVER
     *s_transport_factory = move(factory);
+#endif
 }
 
 bool ClientConnection::has_transport_factory()
 {
+#ifdef LADYBIRD_DISABLE_AUDIO_SERVER
+    return false;
+#else
     return !!*s_transport_factory;
+#endif
 }
 
 ErrorOr<NonnullRefPtr<ClientConnection>> ClientConnection::acquire()
 {
+#ifdef LADYBIRD_DISABLE_AUDIO_SERVER
+    return Error::from_string_literal("No audio server transport factory is installed");
+#else
     if (*s_connection)
         return NonnullRefPtr(**s_connection);
     if (!*s_transport_factory)
@@ -41,6 +52,7 @@ ErrorOr<NonnullRefPtr<ClientConnection>> ClientConnection::acquire()
     auto connection = adopt_ref(*new ClientConnection(move(transport)));
     *s_connection = connection;
     return connection;
+#endif
 }
 
 bool ClientConnection::capture_is_pending_for_testing()

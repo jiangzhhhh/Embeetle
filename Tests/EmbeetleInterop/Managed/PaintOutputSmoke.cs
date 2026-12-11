@@ -256,6 +256,24 @@ internal static class PaintOutputSmoke
         Console.WriteLine("PASS media enumeration request and page closure without a camera server");
 
         page = runtime.OpenHtml("""
+            <!doctype html><div id="status">CHECKING</div><script>
+            let rtcError;
+            try {
+                new RTCPeerConnection();
+            } catch (error) {
+                rtcError = error.name;
+            }
+            document.getElementById("status").textContent =
+                navigator.webdriver === false && !("internals" in window) && rtcError === "OperationError"
+                ? "EMBEDDED_CAPABILITIES_OK" : "EMBEDDED_CAPABILITIES_CHANGED";
+            </script>
+            """);
+        runtime.WaitFor(() => runtime.HasText("EMBEDDED_CAPABILITIES_OK") || runtime.HasText("EMBEDDED_CAPABILITIES_CHANGED"));
+        Require(runtime.HasText("EMBEDDED_CAPABILITIES_OK"), "Browser automation or unavailable WebRTC behavior changed");
+        runtime.Close(page);
+        Console.WriteLine("PASS browser automation stays hidden and WebRTC reports the expected error");
+
+        page = runtime.OpenHtml("""
             <!doctype html><div id="media-status">MEDIA_WAIT</div>
             <video id="preview" width="160" height="90" autoplay muted
                 poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1YQAAAAASUVORK5CYII="></video>

@@ -96,7 +96,7 @@ extern "C" void* web_html_realm_of_realm_execution_context(GC::Cell*);
 
 // Sets up the web interfaces of the window in the realm of a realm execution context from
 // create_a_new_javascript_realm(), whose global object is a wrapper of the window.
-WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window& window, GC::Cell& realm_execution_context)
+WebIDL::ExceptionOr<void> initialize_window_web_interfaces([[maybe_unused]] HTML::Window& window, GC::Cell& realm_execution_context)
 {
     auto& realm = *static_cast<JS::Realm*>(web_html_realm_of_realm_execution_context(&realm_execution_context));
     auto& global_object = realm.global_object();
@@ -114,8 +114,10 @@ WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window& window,
     window_global_mixin.initialize(realm, global_object);
     window_global_mixin.define_unforgeable_attributes(realm, global_object);
 
+#ifndef LADYBIRD_DISABLE_BROWSER_AUTOMATION
     if (window.is_internals_object_exposed())
         web_rust_define_internals_property(&realm, GC::Heap::the().allocate<Internals::Internals>(window).ptr());
+#endif
 
     return {};
 }

@@ -22,19 +22,26 @@ Media::DecoderError media_server_gone_error()
 static constexpr int IDLE_EXIT_DELAY_MS = 30'000;
 
 // A connection serves the thread that made it, so each agent has one of its own.
+#ifndef LADYBIRD_DISABLE_MEDIA_SERVER
 static thread_local NeverDestroyed<Client::TransportFactory> s_transport_factory;
+#endif
 static thread_local NeverDestroyed<RefPtr<Client>> s_client;
 static Atomic<u64, AK::MemoryOrder::memory_order_relaxed> s_next_generation { 1 };
 
-void Client::set_transport_factory(TransportFactory factory)
+void Client::set_transport_factory([[maybe_unused]] TransportFactory factory)
 {
+#ifndef LADYBIRD_DISABLE_MEDIA_SERVER
     *s_transport_factory = move(factory);
     if (!*s_transport_factory)
         *s_client = nullptr;
+#endif
 }
 
 ErrorOr<NonnullRefPtr<Client>> Client::acquire()
 {
+#ifdef LADYBIRD_DISABLE_MEDIA_SERVER
+    return Error::from_string_literal("No media server transport factory is installed");
+#else
     if (*s_client)
         return NonnullRefPtr(**s_client);
     if (!*s_transport_factory)
@@ -45,6 +52,7 @@ ErrorOr<NonnullRefPtr<Client>> Client::acquire()
     *s_client = client;
     client->update_idle_timer();
     return client;
+#endif
 }
 
 Client::Client(NonnullOwnPtr<IPC::Transport> transport)

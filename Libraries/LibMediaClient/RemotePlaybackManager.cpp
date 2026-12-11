@@ -16,8 +16,11 @@
 
 namespace MediaClient {
 
-NonnullOwnPtr<RemotePlaybackManager> RemotePlaybackManager::create(Audio::PlaybackGroupId audio_group, Media::PlaybackMode mode)
+NonnullOwnPtr<RemotePlaybackManager> RemotePlaybackManager::create([[maybe_unused]] Audio::PlaybackGroupId audio_group, [[maybe_unused]] Media::PlaybackMode mode)
 {
+#ifdef LADYBIRD_DISABLE_MEDIA_SERVER
+    return create_without_media_server();
+#else
     auto client_or_error = Client::acquire();
     if (client_or_error.is_error()) {
         dbgln("MediaClient: Could not reach the media server for playback: {}", client_or_error.error());
@@ -31,6 +34,7 @@ NonnullOwnPtr<RemotePlaybackManager> RemotePlaybackManager::create(Audio::Playba
     if (mode == Media::PlaybackMode::Live)
         playback_manager->set_duration(AK::Duration::max());
     return playback_manager;
+#endif
 }
 
 NonnullOwnPtr<RemotePlaybackManager> RemotePlaybackManager::create_without_media_server()
@@ -57,16 +61,22 @@ RemotePlaybackManager::~RemotePlaybackManager()
     // A source may outlive its playback, and would otherwise keep the media server connection open.
     for (auto& [id, live_source] : m_live_sources)
         live_source.source->connection_lost({});
+#ifndef LADYBIRD_DISABLE_MEDIA_SERVER
     if (!m_client)
         return;
     m_client->unregister_playback_manager({}, *this);
     if (m_client->is_open())
         m_client->async_destroy_playback_session(m_session_id);
+#endif
 }
 
 bool RemotePlaybackManager::can_send() const
 {
+#ifdef LADYBIRD_DISABLE_MEDIA_SERVER
+    return false;
+#else
     return m_client && m_client->is_open();
+#endif
 }
 
 void RemotePlaybackManager::set_duration(AK::Duration duration)

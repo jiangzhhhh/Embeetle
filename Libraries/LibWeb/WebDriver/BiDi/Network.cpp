@@ -21,6 +21,20 @@
 
 namespace Web::WebDriver::BiDi {
 
+#ifdef LADYBIRD_DISABLE_BROWSER_AUTOMATION
+
+void set_network_activity_sink(NetworkActivitySink) { }
+bool network_events_enabled() { return false; }
+void network_session_state_changed() { }
+void receive_network_activity(Fetch::Infrastructure::FetchController&, Fetch::Engine::Event::FetchNetworkActivity) { }
+void network_response_completed(Fetch::Infrastructure::FetchController&, Fetch::Engine::Event::ObservedResponse const&, Fetch::Infrastructure::FetchTimingInfo const&) { }
+void network_fetch_stopped(Fetch::Infrastructure::FetchController&, StringView) { }
+void network_fetch_finalized(Fetch::Infrastructure::FetchController&) { }
+bool resolve_network_interception(Fetch::Infrastructure::FetchControllerToken, Fetch::Engine::ContinuationId, Fetch::Engine::NetworkDecision) { return false; }
+void network_navigation_response_finished(HTML::Navigable const&, JsonObject const&, Fetch::Infrastructure::Response const&, Fetch::Infrastructure::FetchTimingInfo const*, Optional<StringView>) { }
+
+#else
+
 static thread_local bool g_network_events_enabled { false };
 
 static NetworkActivitySink& network_activity_sink()
@@ -209,5 +223,7 @@ void network_navigation_response_finished(HTML::Navigable const& navigable, Json
     }
     emit_event(navigable, MUST(String::from_utf8(name)), move(params));
 }
+
+#endif
 
 }

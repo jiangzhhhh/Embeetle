@@ -67,15 +67,17 @@ set(GENERATED_SOURCES
 
 ladybird_lib(LibFetch fetch EXPLICIT_SYMBOL_EXPORT)
 target_link_libraries(LibFetch PUBLIC LibWebCommon)
-target_link_libraries(LibFetch PRIVATE LibCore LibCrypto LibHTTP ${LADYBIRD_WEB_PROTOCOL_TARGET} LibRequests LibTextCodec LibURL libweb_content_blocker_rust)
+target_link_libraries(LibFetch PRIVATE LibCore LibCrypto LibHTTP ${LADYBIRD_WEB_PROTOCOL_TARGET} LibRequests LibTextCodec LibURL)
 
-import_rust_crate(MANIFEST_PATH ContentBlocker/Rust/Cargo.toml CRATE_NAME libweb_content_blocker_rust FEATURES allocator FFI_HEADER ContentBlockerRustFFI.h)
-if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
-    # NB: The crate is an implementation detail of this library. Keep its symbols, including its copy of the Rust
-    #     standard library, out of the dynamic symbol table, as ELF symbol interposition would otherwise let the other
-    #     copies in the process bind to this one.
-    target_link_options(LibFetch PRIVATE LINKER:--exclude-libs=liblibweb_content_blocker_rust.a)
+if (LADYBIRD_EMBEDDED_ONLY)
+    set_property(SOURCE Loader/ContentBlocker.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_CONTENT_BLOCKER)
+else()
+    import_rust_crate(MANIFEST_PATH ContentBlocker/Rust/Cargo.toml CRATE_NAME libweb_content_blocker_rust FEATURES allocator FFI_HEADER ContentBlockerRustFFI.h)
+    target_link_libraries(LibFetch PRIVATE libweb_content_blocker_rust)
+    if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
+        # 保持此 crate 及其 Rust 标准库符号为内部实现，避免与进程内其他副本交叉绑定。
+        target_link_options(LibFetch PRIVATE LINKER:--exclude-libs=liblibweb_content_blocker_rust.a)
+    endif()
+    get_target_property(_content_blocker_rust_lib libweb_content_blocker_rust IMPORTED_LOCATION)
+    set_property(SOURCE Loader/ContentBlocker.cpp APPEND PROPERTY OBJECT_DEPENDS ${_content_blocker_rust_lib})
 endif()
-
-get_target_property(_content_blocker_rust_lib libweb_content_blocker_rust IMPORTED_LOCATION)
-set_property(SOURCE Loader/ContentBlocker.cpp APPEND PROPERTY OBJECT_DEPENDS ${_content_blocker_rust_lib})

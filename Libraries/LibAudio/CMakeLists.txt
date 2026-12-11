@@ -34,6 +34,9 @@ compile_ipc(../../Services/AudioServer/AudioServerControl.ipc ../../Services/Aud
 compile_ipc(../../Services/AudioServer/AudioServerControlClient.ipc ../../Services/AudioServer/AudioServerControlClientEndpoint.h)
 
 ladybird_lib(LibAudio audio EXPLICIT_SYMBOL_EXPORT)
+if (LADYBIRD_EMBEDDED_ONLY)
+    set_property(SOURCE ClientConnection.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_AUDIO_SERVER)
+endif()
 target_link_libraries(LibAudio PRIVATE LibCore ${LADYBIRD_WEB_PROTOCOL_TARGET} LibThreading)
 
 if (APPLE)

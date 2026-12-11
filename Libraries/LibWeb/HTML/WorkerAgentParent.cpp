@@ -69,6 +69,15 @@ WorkerAgentParent::WorkerAgentParent(URL::URL url, WorkerOptions const& options,
 
 void WorkerAgentParent::start()
 {
+#ifdef LADYBIRD_DISABLE_SHARED_WORKER_SERVER
+    if (m_agent_type != AgentType::DedicatedWorker) {
+        // 继续异步通知 SharedWorker 构造者启动失败，页面仍可访问本地端口。
+        m_outside_port->enable();
+        dispatch_error_event();
+        return;
+    }
+#endif
+
     m_outside_settings->add_owned_worker_agent(*this);
 
     m_message_port = MessagePort::create(*m_outside_settings);

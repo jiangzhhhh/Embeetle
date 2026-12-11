@@ -758,6 +758,11 @@ set(GENERATED_SOURCES
 )
 
 ladybird_lib(LibWeb web EXPLICIT_SYMBOL_EXPORT)
+if (LADYBIRD_EMBEDDED_ONLY)
+    set_property(SOURCE HTML/Window.cpp WebDriver/BiDi/BiDi.cpp WebDriver/BiDi/Network.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_BROWSER_AUTOMATION)
+    set_property(SOURCE WebRTC/WebRTCAgent.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_WEBRTC_SERVER)
+    set_property(SOURCE HTML/WorkerAgentParent.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_SHARED_WORKER_SERVER)
+endif()
 # LibJS's C++ API is part of this library, over the Rust runtime that the library's crate builds below
 # (Libraries/LibJS/CMakeLists.txt). The API's objects export JS_API, and so does the library's own code that includes
 # LibJS's headers.

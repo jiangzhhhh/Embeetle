@@ -16,11 +16,15 @@
 
 namespace Web::WebRTC {
 
+#ifndef LADYBIRD_DISABLE_WEBRTC_SERVER
 static NeverDestroyed<WebRTCAgent::TransportFactory> s_transport_factory;
+#endif
 
-void WebRTCAgent::set_transport_factory(TransportFactory factory)
+void WebRTCAgent::set_transport_factory([[maybe_unused]] TransportFactory factory)
 {
+#ifndef LADYBIRD_DISABLE_WEBRTC_SERVER
     *s_transport_factory = move(factory);
+#endif
 }
 
 WebRTCAgent& WebRTCAgent::the()
@@ -31,14 +35,22 @@ WebRTCAgent& WebRTCAgent::the()
 
 bool WebRTCAgent::is_ready()
 {
+#ifdef LADYBIRD_DISABLE_WEBRTC_SERVER
+    return false;
+#else
     ensure_client();
     return m_client;
+#endif
 }
 
 WebRTCClient::Client* WebRTCAgent::client()
 {
+#ifdef LADYBIRD_DISABLE_WEBRTC_SERVER
+    return nullptr;
+#else
     ensure_client();
     return m_client.ptr();
+#endif
 }
 
 void WebRTCAgent::register_peer_connection(u64 pc_id, GC::Ref<RTCPeerConnection> pc)
@@ -77,6 +89,7 @@ void WebRTCAgent::close_connections_for_global(DOM::EventTarget& global)
     }
 }
 
+#ifndef LADYBIRD_DISABLE_WEBRTC_SERVER
 void WebRTCAgent::ensure_client()
 {
     if (m_client || m_attempted_to_launch)
@@ -191,5 +204,6 @@ void WebRTCAgent::wire_event_handlers()
 }
 
 #undef ROUTE_PC_EVENT
+#endif
 
 }

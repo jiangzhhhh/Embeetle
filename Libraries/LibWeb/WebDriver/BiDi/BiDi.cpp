@@ -6,6 +6,7 @@
 
 #include <AK/HashTable.h>
 #include <AK/JsonArray.h>
+#include <AK/NeverDestroyed.h>
 #include <AK/StringBuilder.h>
 #include <AK/Time.h>
 #include <LibGC/Function.h>
@@ -22,6 +23,45 @@
 #include <LibWeb/WebDriver/JSON.h>
 
 namespace Web::WebDriver::BiDi {
+
+extern "C" {
+bool web_bidi_is_active();
+void web_bidi_error_reporting_steps(HTML::EnvironmentSettingsObject&, ReadonlyBytes text, void* context, JSONCloneSteps stack_steps);
+void web_bidi_console_steps(HTML::EnvironmentSettingsObject&, ReadonlyBytes method, void* context, JSONCloneSteps steps);
+}
+
+// https://w3c.github.io/webdriver-bidi/#type-browsingContext-Browsingcontext
+String navigable_id(HTML::Navigable const& navigable)
+{
+    if (auto const* traversable = as_if<HTML::LocalTraversableNavigable>(navigable); traversable && !traversable->window_handle().is_empty())
+        return traversable->window_handle().to_utf8();
+    return MUST(String::formatted("{}-{}", navigable.id().namespace_id, navigable.id().local_id));
+}
+
+#ifdef LADYBIRD_DISABLE_BROWSER_AUTOMATION
+
+bool is_active() { return false; }
+void set_session_state(BiDiSessionState) { }
+
+BiDiSessionState const& session_state()
+{
+    static NeverDestroyed<BiDiSessionState> state;
+    return *state;
+}
+
+bool is_event_enabled(StringView) { return false; }
+void set_event_sink(EventSink) { }
+void emit_event(HTML::Navigable const&, String, JsonValue) { }
+void navigation_event(HTML::Navigable const&, StringView, Optional<Utf16String> const&, URL::URL const&) { }
+void document_is_ready_for_scripts(DOM::Document&) { }
+void unloading_document_cleanup_steps(DOM::Document&) { }
+void ensure_console_steps_run_for(DOM::Document&) { }
+
+extern "C" bool web_bidi_is_active() { return false; }
+extern "C" void web_bidi_error_reporting_steps(HTML::EnvironmentSettingsObject&, ReadonlyBytes, void*, JSONCloneSteps) { }
+extern "C" void web_bidi_console_steps(HTML::EnvironmentSettingsObject&, ReadonlyBytes, void*, JSONCloneSteps) { }
+
+#else
 
 static thread_local bool g_is_active { false };
 
@@ -98,17 +138,6 @@ bool is_event_enabled(StringView event_name)
 void set_event_sink(EventSink sink)
 {
     event_sink() = move(sink);
-}
-
-// https://w3c.github.io/webdriver-bidi/#type-browsingContext-Browsingcontext
-// For navigables with an associated WebDriver window handle the navigable id must be the same as the window handle.
-String navigable_id(HTML::Navigable const& navigable)
-{
-    if (auto const* traversable = as_if<HTML::LocalTraversableNavigable>(navigable); traversable && !traversable->window_handle().is_empty())
-        return traversable->window_handle().to_utf8();
-
-    // NB: This is how the browser process names a navigable that is not a top-level traversable.
-    return MUST(String::formatted("{}-{}", navigable.id().namespace_id, navigable.id().local_id));
 }
 
 void emit_event(HTML::Navigable const& navigable, String name, JsonValue params)
@@ -346,12 +375,6 @@ static void install_console_clients_for_existing_documents()
 }
 
 // NB: Called by the Rust bindings, in Bindings/Rust/src/webdriver/bidi.rs.
-extern "C" {
-bool web_bidi_is_active();
-void web_bidi_error_reporting_steps(HTML::EnvironmentSettingsObject&, ReadonlyBytes text, void* context, JSONCloneSteps stack_steps);
-void web_bidi_console_steps(HTML::EnvironmentSettingsObject&, ReadonlyBytes method, void* context, JSONCloneSteps steps);
-}
-
 bool web_bidi_is_active()
 {
     return is_active();
@@ -366,5 +389,7 @@ void web_bidi_console_steps(HTML::EnvironmentSettingsObject& settings, ReadonlyB
 {
     console_steps(settings, StringView { method }, context, steps);
 }
+
+#endif
 
 }

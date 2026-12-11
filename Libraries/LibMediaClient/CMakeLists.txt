@@ -16,3 +16,6 @@ set(GENERATED_SOURCES
 
 ladybird_lib(LibMediaClient mediaclient)
 target_link_libraries(LibMediaClient PRIVATE LibCore LibGfx ${LADYBIRD_WEB_PROTOCOL_TARGET} LibMedia)
+if (LADYBIRD_EMBEDDED_ONLY)
+    set_property(SOURCE Client.cpp RemotePlaybackManager.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_MEDIA_SERVER)
+endif()

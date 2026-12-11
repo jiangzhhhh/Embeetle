@@ -7,9 +7,12 @@
 #include <AK/ScopeGuard.h>
 #include <AK/StringBuilder.h>
 #include <AK/Vector.h>
-#include <LibFetch/ContentBlockerRustFFI.h>
 #include <LibFetch/Loader/ContentBlocker.h>
 #include <LibURL/Parser.h>
+
+#ifndef LADYBIRD_DISABLE_CONTENT_BLOCKER
+#    include <LibFetch/ContentBlockerRustFFI.h>
+#endif
 
 namespace Web {
 
@@ -20,6 +23,58 @@ ContentBlocker& ContentBlocker::the()
 }
 
 ContentBlocker::ContentBlocker() = default;
+
+#ifdef LADYBIRD_DISABLE_CONTENT_BLOCKER
+
+ContentBlocker::~ContentBlocker() = default;
+
+ErrorOr<void> ContentBlocker::set_patterns(ReadonlySpan<String> patterns)
+{
+    for (auto const& pattern : patterns) {
+        if (!pattern.is_empty())
+            return Error::from_string_literal("Content blocking is unavailable in the embedded SDK");
+    }
+    return {};
+}
+
+ErrorOr<void> ContentBlocker::set_rules_from_bytes(ReadonlyBytes rules_bytes)
+{
+    if (!rules_bytes.is_empty())
+        return Error::from_string_literal("Content blocking is unavailable in the embedded SDK");
+    return {};
+}
+
+bool ContentBlocker::is_filtered(URL::URL const&) const
+{
+    return false;
+}
+
+bool ContentBlocker::is_filtered(URL::URL const&, URL::URL const&, ResourceType) const
+{
+    return false;
+}
+
+bool ContentBlocker::is_filtered(URL::URL const&, URL::URL const&, Optional<Fetch::Infrastructure::Request::Destination> const&, Optional<Fetch::Infrastructure::Request::InitiatorType> const&, Fetch::Infrastructure::Request::Mode) const
+{
+    return false;
+}
+
+Utf16String ContentBlocker::cosmetic_style_sheet_for_url(URL::URL const&) const
+{
+    return {};
+}
+
+Utf16String ContentBlocker::cosmetic_style_sheet_for_url(URL::URL const&, ReadonlySpan<Utf16FlyString>, ReadonlySpan<Utf16FlyString>) const
+{
+    return {};
+}
+
+bool ContentBlocker::has_generic_cosmetic_selectors_for_url(URL::URL const&, ReadonlySpan<Utf16FlyString>, ReadonlySpan<Utf16FlyString>) const
+{
+    return false;
+}
+
+#else
 
 ContentBlocker::~ContentBlocker()
 {
@@ -267,6 +322,8 @@ bool ContentBlocker::has_generic_cosmetic_selectors_for_url(URL::URL const& url,
         classes_bytes.bytes(),
         ids_bytes.bytes());
 }
+
+#endif
 
 ContentBlocker::ResourceType ContentBlocker::resource_type_from_fetch_metadata(Optional<Fetch::Infrastructure::Request::Destination> const& destination, Optional<Fetch::Infrastructure::Request::InitiatorType> const& initiator_type, Fetch::Infrastructure::Request::Mode mode)
 {
