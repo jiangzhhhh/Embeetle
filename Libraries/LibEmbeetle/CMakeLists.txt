@@ -6,6 +6,24 @@ ladybird_library_setup(Embeetle)
 target_link_libraries(Embeetle PRIVATE EmbeetleNet LibCore LibGC LibGfx LibHTTP LibImageDecoders LibMediaClient LibURL LibWeb LibWebCommon harfbuzz)
 add_dependencies(Embeetle LibWeb)
 target_include_directories(Embeetle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if (ANDROID AND NOT ENABLE_GUI_TARGETS AND EMBEETLE_PACK_ANDROID_ICU_DATA)
+    find_package(LibLZMA REQUIRED)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(packed_icu_source "${CMAKE_CURRENT_BINARY_DIR}/PackedIcuData.cpp")
+    set(packed_icu_archive "${CMAKE_CURRENT_BINARY_DIR}/PackedIcuData.xz")
+    set(icu_packer "${CMAKE_CURRENT_SOURCE_DIR}/PackAndroidIcuData.py")
+    add_custom_command(
+        OUTPUT "${packed_icu_source}" "${packed_icu_archive}"
+        COMMAND "${Python3_EXECUTABLE}" "${icu_packer}"
+            "${CMAKE_AR}" "${CMAKE_NM}" "${CMAKE_OBJCOPY}" "$<TARGET_FILE:ICU::data>"
+            "${packed_icu_source}" "${packed_icu_archive}"
+        DEPENDS "${icu_packer}" "$<TARGET_FILE:ICU::data>"
+        VERBATIM)
+    set_property(SOURCE "${packed_icu_source}" APPEND PROPERTY OBJECT_DEPENDS "${packed_icu_archive}")
+    target_sources(Embeetle PRIVATE AndroidIcuData.cpp "${packed_icu_source}")
+    target_compile_definitions(Embeetle PRIVATE EMBEETLE_PACK_ANDROID_ICU_DATA)
+    target_link_libraries(Embeetle PRIVATE LibLZMA::LibLZMA)
+endif()
 if (ANDROID)
     # 以公开头文件为准，隐藏静态依赖带入的符号。
     set(embeetle_header "${CMAKE_CURRENT_SOURCE_DIR}/Embeetle.h")

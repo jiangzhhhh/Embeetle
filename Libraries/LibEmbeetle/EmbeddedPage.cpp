@@ -2,6 +2,9 @@
 #include "EmbeddedNetwork.h"
 #include "HostFont.h"
 #include "InProcessStorage.h"
+#ifdef EMBEETLE_PACK_ANDROID_ICU_DATA
+#    include "AndroidIcuData.h"
+#endif
 #include <AK/Base64.h>
 #include <AK/ByteBuffer.h>
 #include <AK/CharacterTypes.h>
@@ -632,6 +635,13 @@ int32_t EMBEETLE_CALL Embeetle_InitializeWithFont(char const* resource_directory
     auto path = String::from_utf8(StringView { resource_directory, length });
     if (path.is_error())
         return 0;
+
+#ifdef EMBEETLE_PACK_ANDROID_ICU_DATA
+    if (!Embeetle::initialize_packed_icu_data()) {
+        warnln("Embeetle: Unable to unpack ICU data");
+        return 0;
+    }
+#endif
 
     auto event_loop = make<Core::EventLoop>();
     auto network = Embeetle::create_network_loader();

@@ -36,4 +36,8 @@ cmake -P Libraries/LibEmbeetle/BuildMacOS.cmake
 
 Android 嵌入式构建使用 `-DCMAKE_SYSTEM_NAME=Android -DEMBEETLE_BUILD_SDK=ON -DENABLE_GUI_TARGETS=OFF`，默认将 NDK 的 libc++ 静态链接到 `libEmbeetle.so`。ARM64 编译冒烟使用 Android API 30 和 Rust 目标 `aarch64-linux-android`。
 
+如需减小 Android `.so`，可添加 `-DEMBEETLE_PACK_ANDROID_ICU_DATA=ON`。构建时将完整 ICU 数据压缩进 SDK，首次初始化时一次性解压。解压后的数据占用进程内存，随库卸载释放。
+
+使用 `-DCMAKE_BUILD_TYPE=MinSizeRel` 构建 Android SDK 时，Rust 使用 `opt-level=z`。可同时传入 `-DCMAKE_C_FLAGS_MINSIZEREL="-Oz -DNDEBUG"` 和 `-DCMAKE_CXX_FLAGS_MINSIZEREL="-Oz -DNDEBUG"`，让 Clang 也按体积优化。
+
 C ABI 由 [Embeetle.h](Embeetle.h) 定义。Unity Editor 在当前进程加载 SDK 并检查 ABI，Editor 和 Player 都通过各自进程内的 Web 线程调用 SDK。[Unity 绑定](../../Adapters/Unity/Assets/Embeetle/EmbeetleNative.cs)

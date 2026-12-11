@@ -92,6 +92,10 @@
       "platform": "linux | windows | osx"
     },
     "libjpeg-turbo",
+    {
+      "name": "liblzma",
+      "platform": "android"
+    },
     "libpsl",
     {
       "name": "libedit",

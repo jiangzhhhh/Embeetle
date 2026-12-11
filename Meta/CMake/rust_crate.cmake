@@ -397,6 +397,10 @@ function(_rust_crate_common_setup)
 
     list(APPEND cargo_env "CARGO_TARGET_${target_upper}_RUSTFLAGS=${RUSTC_TARGET_FLAGS}")
 
+    if (ANDROID AND EMBEETLE_BUILD_SDK AND NOT ENABLE_GUI_TARGETS AND build_type_upper STREQUAL "MINSIZEREL")
+        list(APPEND cargo_env "CARGO_PROFILE_RELEASE_OPT_LEVEL=z")
+    endif()
+
     # The optimized builds otherwise leave out every debug assertion, which then runs only in unit tests. A sanitizer
     # build is one that is run to find bugs, so it checks them too.
     if (ENABLE_ADDRESS_SANITIZER OR ENABLE_UNDEFINED_SANITIZER)
