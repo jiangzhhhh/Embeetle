@@ -60,6 +60,139 @@ internal static class PaintOutputSmoke
                 VerifyFrameReceipts(runtime);
         });
         Console.WriteLine("PASS direct SDK shutdown and unload five times in one process");
+        if (Environment.GetEnvironmentVariable("EMBEETLE_TEST_OMISSIONS") is { Length: > 0 } omissions)
+            RunOnWebThread(library, resources, runtime =>
+            {
+                VerifyCapabilityOmissions(runtime, omissions.Split(','));
+                VerifyUnitySamples(runtime, Path.Combine(root, "Adapters", "Unity", "Assets", "Resources"));
+            });
+    }
+
+    private static void VerifyUnitySamples(PageRuntime runtime, string resources)
+    {
+        VerifyUnitySample(runtime, resources, "InteractiveSample.html", """
+            document.getElementById("update").click();
+            window.scrollTo(0, 250);
+            setTimeout(() => report(
+                document.getElementById("message").textContent === "页面已响应 1 次" &&
+                document.getElementById("scroll").textContent === "滚动距离 250"), 200);
+            """);
+        VerifyUnitySample(runtime, resources, "DomCssSampler.html", """
+            setTimeout(() => report(
+                getComputedStyle(document.querySelector(".samples")).display === "grid" &&
+                document.querySelector('[data-node="updated"]').textContent === "已出发" &&
+                document.querySelector('[data-node="added"]').textContent === "新成员" &&
+                !document.querySelector('[data-node="removed"]')), 700);
+            """);
+    }
+
+    private static void VerifyUnitySample(PageRuntime runtime, string resources, string name, string assertions)
+    {
+        string html = File.ReadAllText(Path.Combine(resources, name));
+        int insertion = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+        if (insertion < 0)
+            insertion = html.LastIndexOf("</html>", StringComparison.OrdinalIgnoreCase);
+        Require(insertion >= 0, $"Missing document close in {name}");
+        string observer = $$"""
+            <div id="sample-test-status" style="position:fixed;left:2px;top:2px;z-index:9999;background:white;color:black">SAMPLE_WAIT</div>
+            <script>
+            addEventListener("load", () => {
+                const report = passed => document.getElementById("sample-test-status").textContent =
+                    passed ? "SAMPLE_OK" : "SAMPLE_ERROR";
+                try {
+                    {{assertions}}
+                } catch (error) {
+                    console.error(error);
+                    report(false);
+                }
+            });
+            </script>
+            """;
+        nint page = runtime.OpenHtml(html.Insert(insertion, observer), width: 960, height: 640);
+        try
+        {
+            runtime.WaitFor(() => runtime.HasText("SAMPLE_OK") || runtime.HasText("SAMPLE_ERROR"));
+            Require(runtime.HasText("SAMPLE_OK"), $"Unity behavior regressed in {name}");
+        }
+        finally
+        {
+            runtime.Close(page);
+        }
+        Console.WriteLine($"PASS Unity sample {name}");
+    }
+
+    private static void VerifyCapabilityOmissions(PageRuntime runtime, string[] omissions)
+    {
+        string features = System.Text.Json.JsonSerializer.Serialize(omissions);
+        nint page = runtime.OpenHtml($$"""
+            <!doctype html>
+            <div id="result">PROFILE_WAIT</div>
+            <img id="svg" width="16" height="16"
+                 src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='green'/%3E%3C/svg%3E">
+            <script>
+            const result = document.getElementById("result");
+            const removed = {{features}};
+            const require = (condition, message) => {
+                if (!condition) throw new Error(message);
+            };
+            addEventListener("load", () => {
+                try {
+                    if (removed.includes("xml")) {
+                        require(typeof XPathEvaluator === "undefined" && typeof document.evaluate === "undefined", "XPath");
+                        require(typeof XMLSerializer === "undefined" && typeof XMLDocument === "undefined", "XML globals");
+                        require(typeof document.implementation.createDocument === "undefined", "XML document creation");
+                        const parser = new DOMParser();
+                        require(parser.parseFromString("<p>html</p>", "text/html").body.textContent === "html", "HTML parsing");
+                        let rejected = false;
+                        try { parser.parseFromString("<item/>", "application/xml"); }
+                        catch (error) { rejected = error.name === "NotSupportedError"; }
+                        require(rejected, "XML parsing");
+                        require(document.getElementById("svg").naturalWidth === 16, "SVG image");
+                    }
+                    if (removed.includes("accessibility")) {
+                        require(!("ariaLabel" in result) && !("role" in result), "ARIA reflection");
+                        result.setAttribute("aria-label", "plain attribute");
+                        require(document.querySelector("[aria-label='plain attribute']") === result, "DOM attributes");
+                    }
+                    if (removed.includes("printing")) {
+                        require(typeof window.print === "undefined", "printing");
+                        require(!("onbeforeprint" in window) && !("onafterprint" in window), "print events");
+                        const style = document.createElement("style");
+                        style.textContent = "@page { margin: 1cm } #result { color: black }";
+                        document.head.append(style);
+                        require(style.sheet.cssRules.length === 1 &&
+                            style.sheet.cssRules[0].selectorText === "#result", "print-only CSS");
+                    }
+                    if (removed.includes("intl")) {
+                        require(typeof Intl === "undefined", "Intl");
+                        require(new Date(0).toISOString() === "1970-01-01T00:00:00.000Z", "Date");
+                        require((1234).toLocaleString() === "1234" && (1234n).toLocaleString() === "1234", "plain numeric formatting");
+                        require("abc".localeCompare("xyz") < 0 && "abc".toLocaleUpperCase() === "ABC", "plain string operations");
+                        require("e\u0301".normalize() === "\u00e9", "Unicode normalization");
+                    }
+                    const observer = new MutationObserver(records => {
+                        observer.disconnect();
+                        result.textContent = records[0]?.attributeName === "data-observed" ? "PROFILE_OK" : "PROFILE_ERROR";
+                    });
+                    observer.observe(result, { attributes: true });
+                    result.setAttribute("data-observed", "yes");
+                } catch (error) {
+                    result.textContent = "PROFILE_ERROR";
+                    console.error(error);
+                }
+            });
+            </script>
+            """);
+        try
+        {
+            runtime.WaitFor(() => runtime.HasText("PROFILE_OK") || runtime.HasText("PROFILE_ERROR"));
+            Require(runtime.HasText("PROFILE_OK"), $"Capability check failed for: {string.Join(", ", omissions)}");
+        }
+        finally
+        {
+            runtime.Close(page);
+        }
+        Console.WriteLine($"PASS capability omissions: {string.Join(", ", omissions)}");
     }
 
     private static void VerifyFrameReceipts(PageRuntime runtime)
@@ -491,13 +624,13 @@ internal static class PaintOutputSmoke
             return 1;
         }
 
-        internal nint OpenHtml(string html, string url = "https://paint-test.invalid/")
+        internal nint OpenHtml(string html, string url = "https://paint-test.invalid/", uint width = 320, uint height = 240)
         {
             byte[] address = Encoding.UTF8.GetBytes(url);
             byte[] mime = Encoding.UTF8.GetBytes("text/html; charset=utf-8");
             byte[] text = Encoding.UTF8.GetBytes(html);
             ResetPage();
-            nint page = openResponse(1, 320, 240, address, (uint)address.Length, mime, (uint)mime.Length,
+            nint page = openResponse(1, width, height, address, (uint)address.Length, mime, (uint)mime.Length,
                 0, 0, text, (uint)text.Length, captureBatch, 0);
             Require(page != 0, "Could not open HTML");
             Require(shutdown() == 0, "SDK allowed shutdown with an open page");

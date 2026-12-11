@@ -334,9 +334,13 @@ DOM::Document* web_xhr_create_document_response(HTML::EnvironmentSettingsObject&
 
     // 6. Otherwise, let document be a document that represents the result of running the XML parser with XML scripting support disabled on xhr’s received bytes. If that fails (unsupported character encoding, namespace well-formedness error, etc.), then return null.
     else {
+#ifdef EMBEETLE_OMIT_XML
+        return nullptr;
+#else
         document = DOM::XMLDocument::create(page, global_scope.this_impl(), response->url().value_or({}));
         if (!Web::build_xml_document(*document, MUST(ByteBuffer::copy(received_bytes)), final_encoding_name, XMLScriptingSupport::Disabled))
             return nullptr;
+#endif
     }
 
     // 7. If charset is null, then set charset to UTF-8.

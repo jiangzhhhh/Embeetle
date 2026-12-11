@@ -133,12 +133,14 @@ void ElementInternals::remove_attribute(Utf16FlyString const& content_attribute)
 //         DOM/Node.cpp.
 void ElementInternals::did_change_default_aria_semantics()
 {
+#ifndef EMBEETLE_OMIT_ACCESSIBILITY
     auto& page = m_target_element->document().page();
     if (page.accessibility_interested()) {
         // Default ARIA semantics can change the element's role, and so its descendants' roles, as its role attribute can.
         m_target_element->document().invalidate_cached_accessibility_data(*m_target_element, ARIA::AttributeNames::role);
         page.client().page_did_change_accessibility_tree();
     }
+#endif
 }
 
 #define __ENUMERATE_ARIA_ATTRIBUTE(attribute, referencing_attribute)    \

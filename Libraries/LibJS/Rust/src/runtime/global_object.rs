@@ -244,9 +244,11 @@ pub fn set_default_global_bindings(vm: &Vm, realm: Gc<Realm>) {
     define_intrinsic_accessor(&names.Atomics, |vm, realm| {
         Value::from_object(realm.intrinsics().atomics_object(vm))
     });
-    define_intrinsic_accessor(&names.Intl, |vm, realm| {
-        Value::from_object(realm.intrinsics().intl_object(vm))
-    });
+    if !cfg!(feature = "omit-intl") {
+        define_intrinsic_accessor(&names.Intl, |vm, realm| {
+            Value::from_object(realm.intrinsics().intl_object(vm))
+        });
+    }
     define_intrinsic_accessor(&names.JSON, |vm, realm| {
         Value::from_object(realm.intrinsics().json_object(vm))
     });

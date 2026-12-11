@@ -1347,13 +1347,13 @@ fn at_rule_kind(name: &[u16]) -> ParsedRuleKind {
         ParsedRuleKind::Import
     } else if equals_ascii_case_insensitive(name, b"layer") {
         ParsedRuleKind::Layer
-    } else if is_margin_rule_name(name) {
+    } else if !cfg!(feature = "omit-printing") && is_margin_rule_name(name) {
         ParsedRuleKind::Margin
     } else if equals_ascii_case_insensitive(name, b"media") {
         ParsedRuleKind::Media
     } else if equals_ascii_case_insensitive(name, b"namespace") {
         ParsedRuleKind::Namespace
-    } else if equals_ascii_case_insensitive(name, b"page") {
+    } else if !cfg!(feature = "omit-printing") && equals_ascii_case_insensitive(name, b"page") {
         ParsedRuleKind::Page
     } else if equals_ascii_case_insensitive(name, b"position-try") {
         ParsedRuleKind::PositionTry

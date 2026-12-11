@@ -523,6 +523,11 @@ bool can_load_document_with_type(MimeSniff::MimeType const& type)
 // NB: Returns the pending document and the loading steps that run at activation.
 GC::Ref<HTML::PendingDocument> load_document(GC::Ref<HTML::NavigationParams> navigation_params, HTML::DocumentLoadingAlgorithm algorithm, MimeSniff::MimeType const& type)
 {
+#ifdef EMBEETLE_OMIT_XML
+    if (algorithm == HTML::DocumentLoadingAlgorithm::XML && type.essence() != "image/svg+xml"sv)
+        algorithm = HTML::DocumentLoadingAlgorithm::Text;
+#endif
+
     // To load a document given navigation params navigationParams, source snapshot params sourceSnapshotParams,
     // and origin initiatorOrigin, perform the following steps. They return a Document or null.
 

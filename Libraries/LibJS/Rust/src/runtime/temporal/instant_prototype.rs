@@ -413,6 +413,9 @@ impl InstantPrototype {
     // 8.3.12 Temporal.Instant.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/proposal-temporal/#sec-temporal.instant.prototype.tolocalestring
     // 15.11.2.1 Temporal.Instant.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/proposal-temporal/#sup-temporal.instant.prototype.tolocalestring
     fn to_locale_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_json(vm);
+        }
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 
         let locales = vm.argument(0);

@@ -7,6 +7,7 @@ edition = "2024"
 crate-type = ["rlib"]
 
 [features]
+omit-printing = []
 allocator = ["dep:ladybird_allocator"]
 thread-sanitizer = []
 

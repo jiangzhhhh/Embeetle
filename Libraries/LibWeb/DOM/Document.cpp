@@ -5964,6 +5964,7 @@ void Document::remove_from_script_blocking_style_sheet_set(Element& element)
 // https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#printing-steps
 void Document::run_the_printing_steps()
 {
+#ifndef EMBEETLE_OMIT_PRINTING
     // 1. The user agent may display a message to the user or return (or both).
 
     // 2. If the active sandboxing flag set of document has the sandboxed modals flag set, then return.
@@ -5997,6 +5998,7 @@ void Document::run_the_printing_steps()
     // 5. The user agent must fire an event named afterprint at the relevant global object of document, as well as any
     //    child navigables in it.
     fire_print_event(HTML::EventNames::afterprint);
+#endif
 }
 
 void Document::set_ready_for_post_load_tasks(bool ready)
@@ -7026,6 +7028,9 @@ GC::Ref<DOM::Document> Document::appropriate_template_contents_owner_document()
 
 Utf16String Document::dump_accessibility_tree_as_json()
 {
+#ifdef EMBEETLE_OMIT_ACCESSIBILITY
+    return "{}"_utf16;
+#else
     update_layout(UpdateLayoutReason::InspectAccessibilityTree);
 
     Utf16StringBuilder builder;
@@ -7043,6 +7048,7 @@ Utf16String Document::dump_accessibility_tree_as_json()
 
     MUST(json.finish());
     return builder.to_string();
+#endif
 }
 
 ReadonlySpan<GC::Weak<HTML::HTMLLabelElement>> Document::label_elements() const
@@ -7063,8 +7069,11 @@ ReadonlySpan<GC::Weak<HTML::HTMLLabelElement>> Document::label_elements() const
     return m_label_elements;
 }
 
-AccessibilityChangeTracker::Change Document::build_accessibility_tree_change(AccessibilityChangeTracker& tracker, bool whole_tree)
+AccessibilityChangeTracker::Change Document::build_accessibility_tree_change([[maybe_unused]] AccessibilityChangeTracker& tracker, [[maybe_unused]] bool whole_tree)
 {
+#ifdef EMBEETLE_OMIT_ACCESSIBILITY
+    return {};
+#else
     auto document_id = static_cast<i64>(unique_id().value());
     AccessibilityChangeTracker::Change change;
     change.is_whole_tree = whole_tree || tracker.needs_whole_tree(document_id);
@@ -7084,10 +7093,14 @@ AccessibilityChangeTracker::Change Document::build_accessibility_tree_change(Acc
     }
     change.removed_ids = tracker.end();
     return change;
+#endif
 }
 
 Vector<WebView::AccessibilityNodeData> Document::build_accessibility_node_data()
 {
+#ifdef EMBEETLE_OMIT_ACCESSIBILITY
+    return {};
+#else
     Vector<WebView::AccessibilityNodeData> nodes;
     auto accessibility_tree = AccessibilityTreeNode::create(nullptr);
     build_accessibility_tree(*&accessibility_tree);
@@ -7105,6 +7118,7 @@ Vector<WebView::AccessibilityNodeData> Document::build_accessibility_node_data()
     }
 
     return nodes;
+#endif
 }
 
 Document::CachedAccessibleText const* Document::cached_accessible_text(Element const& element) const

@@ -8,6 +8,7 @@
 import argparse
 import sys
 
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from typing import List
@@ -65,6 +66,9 @@ def parse_arguments() -> argparse.Namespace:
         help="Path to write dependency file to",
     )
     argument_parser.add_argument("paths", nargs="+", type=Path, help="Paths of every IDL file that could be Exposed")
+    argument_parser.add_argument("--omit-xml", action="store_true")
+    argument_parser.add_argument("--omit-accessibility", action="store_true")
+    argument_parser.add_argument("--omit-printing", action="store_true")
     return argument_parser.parse_args()
 
 
@@ -264,16 +268,66 @@ def main() -> int:
 
     dependency_paths: List[Path] = []
     modules: List[Module] = []
+    original_modules: List[Module] = []
 
     for path in read_input_paths(arguments.paths):
         module = parse_module(path, path.read_text(encoding="utf-8"))
+        if arguments.omit_printing:
+            interface = module.interface
+            if interface is not None and interface.name == "Window":
+                module = replace(
+                    module, interface=replace(
+                        interface, regular_operations=[operation for operation in interface.regular_operations if operation.name != "print"]
+                    )
+                )
+            module = replace(module, mixins=[
+                replace(mixin, regular_attributes=[
+                    attribute for attribute in mixin.regular_attributes if attribute.name not in {"onbeforeprint", "onafterprint"}
+                ]) if mixin.name == "WindowEventHandlers" else mixin
+                for mixin in module.mixins
+            ])
+        if arguments.omit_accessibility:
+            module = replace(
+                module, included_mixins=[mixin for mixin in module.included_mixins if mixin.mixin_name != "ARIAMixin"]
+            )
+        original_modules.append(module)
+        if arguments.omit_xml:
+            module = replace(
+                module,
+                included_mixins=[
+                    mixin for mixin in module.included_mixins
+                    if (mixin.interface_name, mixin.mixin_name) != ("Document", "XPathEvaluatorBase")
+                ],
+            )
+            interface = module.interface
+            if interface is not None and interface.name == "DOMImplementation":
+                module = replace(
+                    module,
+                    interface=replace(interface, regular_operations=[
+                        operation for operation in interface.regular_operations if operation.name != "createDocument"
+                    ]),
+                )
         modules.append(module)
         dependency_paths.append(path)
 
     context = GenerationContext(modules)
+    # 绑定裁剪不改变 C++ 内部可以引用的类型声明，也不应让所有包含此头文件的源码重新编译。
+    forward_context = GenerationContext(original_modules) if modules != original_modules else context
     modules = context.modules
 
     interface_sets = collect_interface_sets(modules)
+    omitted_prototypes: set[str] = set()
+    omitted_globals: set[str] = set()
+    if arguments.omit_xml:
+        omitted_prototypes.update(("XMLSerializer", "XPathEvaluator", "XPathExpression", "XPathResult"))
+        omitted_globals.update(omitted_prototypes | {"XMLDocument"})
+    if arguments.omit_printing:
+        omitted_globals.update(("CSSPageRule", "CSSMarginRule"))
+
+    if omitted_globals:
+        interface_sets.window_exposed = [
+            interface for interface in interface_sets.window_exposed if interface.name not in omitted_globals
+        ]
 
     try:
         usage = DefinitionUsage(context)
@@ -303,7 +357,8 @@ def main() -> int:
 
     write_generated_file(intrinsic_definitions_header_path, write_intrinsic_definitions_header, interface_sets)
     write_generated_file(
-        intrinsic_definitions_implementation_path, write_intrinsic_definitions_implementation, interface_sets, context
+        intrinsic_definitions_implementation_path, write_intrinsic_definitions_implementation, interface_sets, context,
+        omitted_prototypes,
     )
     output_files.extend([intrinsic_definitions_header_path, intrinsic_definitions_implementation_path])
 
@@ -330,7 +385,8 @@ def main() -> int:
         output_files.append(exposed_interface_implementation_path)
 
     forward_header_path = output_directory / "Forward.h"
-    write_generated_file(forward_header_path, write_forward_header, modules, usage)
+    forward_usage = usage if forward_context is context else DefinitionUsage(forward_context)
+    write_generated_file(forward_header_path, write_forward_header, forward_context.modules, forward_usage)
     output_files.append(forward_header_path)
 
     for global_mixin_interface_name in (

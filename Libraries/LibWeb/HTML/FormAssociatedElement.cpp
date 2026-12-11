@@ -624,8 +624,10 @@ void FormAssociatedTextControlElement::selection_was_changed(SelectionSource sou
         VERIFY_NOT_REACHED();
     }
 
+#ifndef EMBEETLE_OMIT_ACCESSIBILITY
     if (element.document().page().accessibility_interested() && element.is_focused())
         element.document().page().client().page_did_change_accessibility_tree();
+#endif
 
     if (auto* controller = element.document().spell_check_controller_if_exists())
         controller->did_change_selection();

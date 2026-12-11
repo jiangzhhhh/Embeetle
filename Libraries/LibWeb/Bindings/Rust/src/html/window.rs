@@ -512,6 +512,7 @@ enum WindowScroll {
 unsafe extern "C" {
     fn web_html_global_scope_set_string(window: *mut c_void, which: GlobalScopeString, value: usize);
     fn web_html_window_stop(window: *mut c_void);
+    #[cfg(not(feature = "omit-printing"))]
     fn web_html_window_print(window: *mut c_void);
     fn web_html_window_alert(window: *mut c_void, message: usize);
     fn web_html_window_confirm(window: *mut c_void, message: usize) -> bool;
@@ -719,6 +720,7 @@ pub(crate) fn prompt(
 }
 
 /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-print
+#[cfg(not(feature = "omit-printing"))]
 pub(crate) fn print(this: &DomEventTarget, _: &mut CallContext) -> WebIdlResult<()> {
     // SAFETY: The Window is live.
     unsafe { web_html_window_print(window_cell(this)) };

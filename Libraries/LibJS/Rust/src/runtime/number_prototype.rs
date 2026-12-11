@@ -195,6 +195,9 @@ impl NumberPrototype {
 
     // 20.2.1 Number.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/ecma402/#sup-number.prototype.tolocalestring
     fn to_locale_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Ok(number_to_string_value(vm, this_number_value(vm, vm.this_value())?));
+        }
         let realm = vm.current_realm().expect("a built-in function runs in a realm");
 
         let locales = vm.argument(0);

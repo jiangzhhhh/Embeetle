@@ -140,6 +140,13 @@ impl BigIntPrototype {
     // 21.2.3.2 BigInt.prototype.toLocaleString ( [ reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-bigint.prototype.tolocalestring
     // 20.3.1 BigInt.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/ecma402/#sup-bigint.prototype.tolocalestring
     fn to_locale_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            let bigint = this_bigint_value(vm, vm.this_value())?;
+            return Ok(Value::from_string(PrimitiveString::create_from_utf8(
+                vm,
+                &big_int_algorithms::to_base(bigint.big_integer(), 10),
+            )));
+        }
         let realm = vm.current_realm().expect("a built-in function runs in a realm");
 
         let locales = vm.argument(0);

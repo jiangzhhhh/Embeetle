@@ -246,7 +246,7 @@ bool is_exposed(InterfaceName, HTML::EnvironmentSettingsObject&);
 
 
 def write_intrinsic_definitions_implementation(
-    out: TextIO, interface_sets: InterfaceSets, context: GenerationContext
+    out: TextIO, interface_sets: InterfaceSets, context: GenerationContext, omitted_prototypes: Set[str]
 ) -> None:
     out.write(
         """#include <LibGC/DeferGC.h>
@@ -344,7 +344,9 @@ bool is_exposed(InterfaceName name, HTML::EnvironmentSettingsObject& settings)
             write_interface_creation(out, interface)
             write_iterator_prototype_creation(out, interface)
 
-    write_ensure_web_prototype_implementation(out, interface_sets.intrinsics, context)
+    write_ensure_web_prototype_implementation(
+        out, [interface for interface in interface_sets.intrinsics if interface.name not in omitted_prototypes], context
+    )
 
     out.write(
         """}

@@ -58,6 +58,9 @@ WebIDL::ExceptionOr<GC::Root<DOM::Document>> DOMParser::parse_from_string(Enviro
         // 1. Parse HTML from a string given document and compliantString.
         document->parse_html_from_a_string(compliant_string.utf16_view());
     } else {
+#ifdef EMBEETLE_OMIT_XML
+        return WebIDL::NotSupportedError::create("XML parsing is disabled in the embedded SDK"_utf16);
+#else
         // -> Otherwise
         document = DOM::Document::create(associated_document.page(), associated_document.relevant_global_event_target(), associated_document.url());
         document->set_content_type(Bindings::idl_enum_to_string(type));
@@ -80,6 +83,7 @@ WebIDL::ExceptionOr<GC::Root<DOM::Document>> DOMParser::parse_from_string(Enviro
             // 4. Append root to document.
             MUST(document->append_child(*root));
         }
+#endif
     }
 
     // AD-HOC: Setting the origin to match that of the associated document matches the behavior of existing browsers

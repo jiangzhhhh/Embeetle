@@ -1,6 +1,10 @@
 option(BUILD_SHARED_LIBS "Build shared libraries instead of static libraries" ON)
 option(EMBEETLE_BUILD_SDK "Build the Embeetle C ABI shared library" OFF)
 option(EMBEETLE_PACK_ANDROID_ICU_DATA "Compress ICU data inside the Android Embeetle SDK" OFF)
+option(EMBEETLE_OMIT_XML "Omit page-facing XML and XPath from the embedded SDK" ON)
+option(EMBEETLE_OMIT_ACCESSIBILITY "Omit the accessibility tree and ARIA reflection from the embedded SDK" ON)
+option(EMBEETLE_OMIT_PRINTING "Omit printing and paged CSS from the embedded SDK" ON)
+option(EMBEETLE_OMIT_INTL "Omit JavaScript internationalization from the embedded SDK" ON)
 
 option(ENABLE_COMPILETIME_FORMAT_CHECK "Enable compiletime format string checks" ON)
 option(ENABLE_UNDEFINED_SANITIZER "Enable undefined behavior sanitizer testing in gcc/clang" OFF)

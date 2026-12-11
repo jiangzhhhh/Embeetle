@@ -370,6 +370,16 @@ function (generate_js_bindings target)
 
     # The bindings of the interfaces implemented in Rust, which libweb_bindings_rust includes.
     set(rust_bindings_source "${CMAKE_CURRENT_BINARY_DIR}/Bindings/RustBindings.rs")
+    set(embedded_bindings_options)
+    if (LADYBIRD_EMBEDDED_ONLY AND EMBEETLE_OMIT_XML)
+        list(APPEND embedded_bindings_options --omit-xml)
+    endif()
+    if (LADYBIRD_EMBEDDED_ONLY AND EMBEETLE_OMIT_ACCESSIBILITY)
+        list(APPEND embedded_bindings_options --omit-accessibility)
+    endif()
+    if (LADYBIRD_EMBEDDED_ONLY AND EMBEETLE_OMIT_PRINTING)
+        list(APPEND embedded_bindings_options --omit-printing)
+    endif()
 
     add_custom_command(
         OUTPUT ${LIBWEB_ALL_BINDINGS_SOURCES} ${LIBWEB_ALL_COMMON_BINDINGS_HEADERS} ${exposed_interface_sources} ${rust_bindings_source}
@@ -377,6 +387,7 @@ function (generate_js_bindings target)
         COMMAND "${Python3_EXECUTABLE}" "${bindings_generator}" -o "Bindings"
                 --common-output-path "${LIBWEB_COMMON_BINDINGS_DIRECTORY}"
                 --depfile "${LIBWEB_BINDINGS_DEPFILE}"
+                ${embedded_bindings_options}
                 ${LIBWEB_ALL_PARSED_IDL_FILES_ARGUMENT}
         VERBATIM
         COMMENT "Generating LibWeb bindings"

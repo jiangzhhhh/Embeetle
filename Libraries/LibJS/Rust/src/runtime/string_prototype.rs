@@ -718,6 +718,14 @@ impl StringPrototype {
     // 22.1.3.12 String.prototype.localeCompare ( that [ , reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-string.prototype.localecompare
     // 20.1.1 String.prototype.localeCompare ( that [ , locales [ , options ] ] ), https://tc39.es/ecma402/#sup-String.prototype.localeCompare
     fn locale_compare(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            let string = require_object_coercible(vm, vm.this_value())?.to_utf16_string(vm)?;
+            let other = vm.argument(0).to_utf16_string(vm)?;
+            let order = Utf16View::of_string(&string)
+                .code_units()
+                .cmp(Utf16View::of_string(&other).code_units());
+            return Ok(Value::from_i32(order as i32));
+        }
         let realm = vm.current_realm().expect("a native function runs in a realm");
 
         // OPTIMIZATION: Strings compared with the default options are compared as they are, without copying them into
@@ -1618,6 +1626,9 @@ impl StringPrototype {
     // 22.1.3.26 String.prototype.toLocaleLowerCase ( [ reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-string.prototype.tolocalelowercase
     // 20.1.2 String.prototype.toLocaleLowerCase ( [ locales ] ), https://tc39.es/ecma402/#sup-string.prototype.tolocalelowercase
     fn to_locale_lowercase(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_lowercase(vm);
+        }
         let locales = vm.argument(0);
 
         // 1. Let O be ? RequireObjectCoercible(this value).
@@ -1632,6 +1643,9 @@ impl StringPrototype {
     // 22.1.3.27 String.prototype.toLocaleUpperCase ( [ reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-string.prototype.tolocaleuppercase
     // 20.1.3 String.prototype.toLocaleUpperCase ( [ locales ] ), https://tc39.es/ecma402/#sup-string.prototype.tolocaleuppercase
     fn to_locale_uppercase(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_uppercase(vm);
+        }
         let locales = vm.argument(0);
 
         // 1. Let O be ? RequireObjectCoercible(this value).

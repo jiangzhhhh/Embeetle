@@ -898,6 +898,9 @@ impl PlainDateTimePrototype {
     // 5.3.35 Temporal.PlainDateTime.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.tolocalestring
     // 15.11.4.1 Temporal.PlainDateTime.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/proposal-temporal/#sup-temporal.plaindatetime.prototype.tolocalestring
     fn to_locale_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_json(vm);
+        }
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 
         let locales = vm.argument(0);

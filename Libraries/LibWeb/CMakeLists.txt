@@ -762,6 +762,20 @@ if (LADYBIRD_EMBEDDED_ONLY)
     set_property(SOURCE HTML/Window.cpp WebDriver/BiDi/BiDi.cpp WebDriver/BiDi/Network.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_BROWSER_AUTOMATION)
     set_property(SOURCE WebRTC/WebRTCAgent.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_WEBRTC_SERVER)
     set_property(SOURCE HTML/WorkerAgentParent.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_DISABLE_SHARED_WORKER_SERVER)
+    if (EMBEETLE_OMIT_XML)
+        set_property(SOURCE HTML/DOMParser.cpp DOM/DocumentLoading.cpp XHR/XMLHttpRequest.cpp APPEND PROPERTY COMPILE_DEFINITIONS EMBEETLE_OMIT_XML)
+        list(APPEND embedded_rust_features omit-xml)
+    endif()
+    if (EMBEETLE_OMIT_ACCESSIBILITY)
+        set_property(SOURCE DOM/Document.cpp DOM/Node.cpp HTML/ElementInternals.cpp HTML/FormAssociatedElement.cpp APPEND PROPERTY COMPILE_DEFINITIONS EMBEETLE_OMIT_ACCESSIBILITY)
+    endif()
+    if (EMBEETLE_OMIT_PRINTING)
+        set_property(SOURCE DOM/Document.cpp APPEND PROPERTY COMPILE_DEFINITIONS EMBEETLE_OMIT_PRINTING)
+        list(APPEND embedded_rust_features omit-printing)
+    endif()
+    if (EMBEETLE_OMIT_INTL)
+        list(APPEND embedded_rust_features omit-intl)
+    endif()
 endif()
 # LibJS's C++ API is part of this library, over the Rust runtime that the library's crate builds below
 # (Libraries/LibJS/CMakeLists.txt). The API's objects export JS_API, and so does the library's own code that includes
@@ -791,7 +805,7 @@ import_rust_crate(
     MANIFEST_PATH Bindings/Rust/Cargo.toml
     CRATE_NAME libweb_bindings_rust
     NO_DEFAULT_FEATURES
-    FEATURES ${LIBJS_RUST_FEATURES} ${LADYBIRD_RUST_PROTOCOL_FEATURE}
+    FEATURES ${LIBJS_RUST_FEATURES} ${LADYBIRD_RUST_PROTOCOL_FEATURE} ${embedded_rust_features}
     # The copy of libgfx_rust in this crate, which TestRustCrateCopies reaches by name.
     KEEP_SYMBOLS ladybird_gfx_register_rust_crate_copy
     # The bindings of the interfaces implemented in Rust, which generating the bindings writes and the crate includes.
@@ -909,15 +923,19 @@ if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
 endif()
 
 if(NOT BUILD_SHARED_LIBS)
+    set(rust_merge_directory "${CMAKE_CURRENT_BINARY_DIR}/rust_merge_tmp")
+    set(clean_rust_merge_directory ${CMAKE_COMMAND} "-Darchive_object_directory=${rust_merge_directory}"
+        -P "${LADYBIRD_SOURCE_DIR}/Meta/CMake/clean_archive_objects.cmake")
     add_custom_command(TARGET LibWeb POST_BUILD
+        COMMAND ${clean_rust_merge_directory}
         COMMAND ${CMAKE_AR} -x $<TARGET_FILE:libweb_bindings_rust>
         COMMAND ${CMAKE_AR} -qS $<TARGET_FILE:LibWeb> *.o
         COMMAND ${CMAKE_RANLIB} $<TARGET_FILE:LibWeb>
-        COMMAND ${CMAKE_COMMAND} -E remove -f *.o
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rust_merge_tmp
+        COMMAND ${clean_rust_merge_directory}
+        WORKING_DIRECTORY "${rust_merge_directory}"
         COMMENT "Merging Rust archive into LibWeb"
     )
-    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rust_merge_tmp)
+    file(MAKE_DIRECTORY "${rust_merge_directory}")
 
     # POST_BUILD steps don't track inputs, so when a Rust archive changes
     # ninja leaves liblagom-web.a alone and the merged archive ends up with

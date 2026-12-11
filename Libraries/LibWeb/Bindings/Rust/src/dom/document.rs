@@ -52,8 +52,11 @@ use crate::navigation_timing::performance_navigation_timing::PerformanceNavigati
 use crate::permissions_policy::permissions_policy::PolicyControlledFeature;
 use crate::selection::selection::Selection;
 use crate::trusted_types::trusted_html::TrustedHTMLOrDOMString;
+#[cfg(not(feature = "omit-xml"))]
 use crate::x_path;
+#[cfg(not(feature = "omit-xml"))]
 use crate::x_path::x_path_expression::XPathExpression;
+#[cfg(not(feature = "omit-xml"))]
 use crate::x_path::x_path_result::XPathResult;
 
 unsafe extern "C" {
@@ -554,6 +557,7 @@ pub(crate) fn create_comment(this: &DomNode, _: &mut CallContext, data: Utf16Str
 }
 
 /// The callback interface value of the object, with the incumbent realm as its callback context.
+#[cfg(not(feature = "omit-xml"))]
 fn x_path_ns_resolver(
     cx: &CallContext,
     resolver: Option<CallbackInterfaceObject>,
@@ -565,6 +569,7 @@ fn x_path_ns_resolver(
 }
 
 /// https://dom.spec.whatwg.org/#dom-xpathevaluatorbase-createexpression
+#[cfg(not(feature = "omit-xml"))]
 pub(crate) fn create_expression(
     _: &DomNode,
     cx: &mut CallContext,
@@ -577,11 +582,13 @@ pub(crate) fn create_expression(
 }
 
 /// https://dom.spec.whatwg.org/#dom-xpathevaluatorbase-creatensresolver
+#[cfg(not(feature = "omit-xml"))]
 pub(crate) fn create_ns_resolver(_: &DomNode, _: &mut CallContext, node_resolver: DomNode) -> WebIdlResult<DomNode> {
     Ok(node_resolver)
 }
 
 /// https://dom.spec.whatwg.org/#dom-xpathevaluatorbase-evaluate
+#[cfg(not(feature = "omit-xml"))]
 pub(crate) fn evaluate(
     _: &DomNode,
     cx: &mut CallContext,

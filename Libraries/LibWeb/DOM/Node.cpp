@@ -3205,10 +3205,12 @@ public:
         // AD-HOC: A DOM mutation can change the accessibility tree, so ask the client to schedule a rebuild whenever an
         //         assistive technology is consuming it. This is independent of DevTools' mutation listener and of
         //         whether any MutationObserver is registered.
+#ifndef EMBEETLE_OMIT_ACCESSIBILITY
         if (page.accessibility_interested()) {
             document.invalidate_cached_accessibility_data(*target, attribute_name, added_nodes, removed_nodes);
             page.client().page_did_change_accessibility_tree();
         }
+#endif
 
         // AD-HOC: A translated document translates the text the page adds or changes, which it learns of here, whether
         //         or not any MutationObserver is registered.

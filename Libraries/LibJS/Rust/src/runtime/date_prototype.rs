@@ -1042,6 +1042,9 @@ impl DatePrototype {
     // 21.4.4.38 Date.prototype.toLocaleDateString ( [ reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-date.prototype.tolocaledatestring
     // 20.4.2 Date.prototype.toLocaleDateString ( [ locales [ , options ] ] ), https://tc39.es/ecma402/#sup-date.prototype.tolocaledatestring
     fn to_locale_date_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_date_string(vm);
+        }
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 
         let locales = vm.argument(0);
@@ -1074,6 +1077,9 @@ impl DatePrototype {
     // 21.4.4.39 Date.prototype.toLocaleString ( [ reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-date.prototype.tolocalestring
     // 20.4.1 Date.prototype.toLocaleString ( [ locales [ , options ] ] ), https://tc39.es/ecma402/#sup-date.prototype.tolocalestring
     fn to_locale_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_string(vm);
+        }
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 
         let locales = vm.argument(0);
@@ -1106,6 +1112,9 @@ impl DatePrototype {
     // 21.4.4.40 Date.prototype.toLocaleTimeString ( [ reserved1 [ , reserved2 ] ] ), https://tc39.es/ecma262/#sec-date.prototype.tolocaletimestring
     // 20.4.3 Date.prototype.toLocaleTimeString ( [ locales [ , options ] ] ), https://tc39.es/ecma402/#sup-date.prototype.tolocaletimestring
     fn to_locale_time_string(vm: &Vm) -> ThrowCompletionOr<Value> {
+        if cfg!(feature = "omit-intl") {
+            return Self::to_time_string(vm);
+        }
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 
         let locales = vm.argument(0);

@@ -9,6 +9,7 @@ crate-type = ["staticlib", "rlib"]
 [features]
 default = ["jit"]
 allocator = ["dep:ladybird_allocator"]
+omit-intl = []
 # The optimizing JIT. Without it, the interpreter is built without the machinery that only the JIT needs.
 jit = ["dep:libjs_jit"]
 address-sanitizer = []
